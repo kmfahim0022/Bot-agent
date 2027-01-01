@@ -1,10 +1,10 @@
 import type { Request, Response, NextFunction } from 'express';
-import type { DecodedIdToken } from 'firebase-admin/auth';
 import { and, eq } from 'drizzle-orm';
-import { adminAuth } from '../lib/firebase-admin.ts';
 import { db } from '../../db/index.ts';
 import { chatAdministrators, chatOwners, users } from '../../db/schema.ts';
 import { logger } from '../utils/logger.ts';
+
+export const DEFAULT_OPERATOR_UID = 'afx-operator-workspace';
 
 export interface AuthenticatedUser {
   id: number;
@@ -18,57 +18,55 @@ export interface AuthenticatedUser {
 }
 
 export interface AuthRequest extends Request {
-  firebaseUser?: DecodedIdToken;
   dbUser?: AuthenticatedUser;
 }
 
-export async function getOrCreateUser(uid: string, email: string, displayName = ''): Promise<AuthenticatedUser> {
+export async function getOrCreateDefaultOperator(): Promise<AuthenticatedUser> {
   try {
-    const result = await db
+    const existing = await db
+      .select()
+      .from(users)
+      .where(eq(users.uid, DEFAULT_OPERATOR_UID))
+      .limit(1);
+
+    if (existing.length > 0) {
+      return existing[0];
+    }
+
+    const inserted = await db
       .insert(users)
       .values({
-        uid,
-        email: email || `${uid}@firebase.local`,
-        displayName: displayName || email.split('@')[0] || 'Operator',
+        uid: DEFAULT_OPERATOR_UID,
+        email: 'operator@afx-guard.local',
+        displayName: 'AFX Operator',
+        role: 'owner',
       })
       .onConflictDoUpdate({
         target: users.uid,
-        set: {
-          email: email || `${uid}@firebase.local`,
-          updatedAt: new Date(),
-        },
+        set: { updatedAt: new Date() },
       })
       .returning();
-    return result[0];
+
+    return inserted[0];
   } catch (error) {
-    logger.error('auth', 'Database user upsert failed', { error: String(error) });
+    logger.error('auth', 'Failed to resolve workspace operator in database', { error: String(error) });
     throw new Error('Database query failed. Please try again later.', { cause: error });
   }
 }
 
-export const requireAuth = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    res.status(401).json({ error: 'Unauthorized: Missing token' });
-    return;
-  }
-
-  const token = authHeader.slice('Bearer '.length).trim();
-  if (!token) {
-    res.status(401).json({ error: 'Unauthorized: Empty token' });
-    return;
-  }
-
+export const attachOperatorContext = async (req: AuthRequest, res: Response, next: NextFunction): Promise<void> => {
   try {
-    const decoded = await adminAuth.verifyIdToken(token);
-    req.firebaseUser = decoded;
-    req.dbUser = await getOrCreateUser(decoded.uid, decoded.email ?? '', decoded.name ?? '');
+    req.dbUser = await getOrCreateDefaultOperator();
     next();
   } catch (error) {
-    logger.warn('auth', 'Token verification failed', { error: String(error) });
-    res.status(401).json({ error: 'Unauthorized: Invalid or expired session token' });
+    res.status(503).json({
+      error: error instanceof Error ? error.message : 'Workspace database unavailable',
+    });
   }
 };
+
+// Keep alias export for route compatibility
+export const requireAuth = attachOperatorContext;
 
 export type AdminPermissionKey =
   | 'owner_only'

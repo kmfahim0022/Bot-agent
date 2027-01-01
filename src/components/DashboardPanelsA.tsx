@@ -13,7 +13,7 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
-import { authFetch } from '../lib/firebase.ts';
+import { apiFetch } from '../lib/apiClient.ts';
 import type {
   ChatSettingsItem,
   ModerationEventItem,
@@ -272,16 +272,16 @@ export function ChatsManagementPanel({
 
   async function loadChatDetails(chatId: number) {
     try {
-      const res = await authFetch(`/api/chats/${chatId}`);
+      const res = await apiFetch(`/api/chats/${chatId}`);
       if (res.ok) {
         const data = await res.json();
         setSettings(data.settings);
       }
       if (mode === 'group') {
-        const nr = await authFetch(`/api/chats/${chatId}/notes`);
+        const nr = await apiFetch(`/api/chats/${chatId}/notes`);
         if (nr.ok) setNotes((await nr.json()).notes || []);
       } else {
-        const ar = await authFetch(`/api/chats/${chatId}/automation`);
+        const ar = await apiFetch(`/api/chats/${chatId}/automation`);
         if (ar.ok) setPosts((await ar.json()).posts || []);
       }
     } catch {
@@ -294,7 +294,7 @@ export function ChatsManagementPanel({
     if (!tgIdInput.trim()) return;
     setRegistering(true);
     try {
-      const res = await authFetch('/api/chats/register', {
+      const res = await apiFetch('/api/chats/register', {
         method: 'POST',
         body: JSON.stringify({
           telegramChatId: tgIdInput.trim(),
@@ -320,7 +320,7 @@ export function ChatsManagementPanel({
   async function handleSaveSettings() {
     if (!activeChat || !settings) return;
     try {
-      const res = await authFetch(`/api/chats/${activeChat.id}/settings`, {
+      const res = await apiFetch(`/api/chats/${activeChat.id}/settings`, {
         method: 'PATCH',
         body: JSON.stringify({
           welcomeEnabled: settings.welcomeEnabled,
@@ -344,7 +344,7 @@ export function ChatsManagementPanel({
   async function handleSyncTelegram() {
     if (!activeChat) return;
     try {
-      const res = await authFetch(`/api/chats/${activeChat.id}/sync`, { method: 'POST' });
+      const res = await apiFetch(`/api/chats/${activeChat.id}/sync`, { method: 'POST' });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Sync failed');
       onNotify(`Synced live Telegram metadata for ${data.chat.title}`);
@@ -357,7 +357,7 @@ export function ChatsManagementPanel({
   async function handleDisconnect(purge: boolean) {
     if (!activeChat) return;
     try {
-      const res = await authFetch(`/api/chats/${activeChat.id}/disconnect`, {
+      const res = await apiFetch(`/api/chats/${activeChat.id}/disconnect`, {
         method: 'POST',
         body: JSON.stringify({ purge }),
       });
@@ -375,7 +375,7 @@ export function ChatsManagementPanel({
     e.preventDefault();
     if (!activeChat || !noteUserId.trim() || !noteText.trim()) return;
     try {
-      const res = await authFetch(`/api/chats/${activeChat.id}/notes`, {
+      const res = await apiFetch(`/api/chats/${activeChat.id}/notes`, {
         method: 'POST',
         body: JSON.stringify({ telegramUserId: noteUserId.trim(), note: noteText.trim() }),
       });
@@ -402,7 +402,7 @@ export function ChatsManagementPanel({
       return;
     }
     try {
-      const res = await authFetch(`/api/chats/${activeChat.id}/polls`, {
+      const res = await apiFetch(`/api/chats/${activeChat.id}/polls`, {
         method: 'POST',
         body: JSON.stringify({ question: pollQuestion.trim(), options: opts, pollType }),
       });
@@ -419,7 +419,7 @@ export function ChatsManagementPanel({
     e.preventDefault();
     if (!activeChat || !postTitle.trim() || !postContent.trim()) return;
     try {
-      const res = await authFetch(`/api/chats/${activeChat.id}/posts`, {
+      const res = await apiFetch(`/api/chats/${activeChat.id}/posts`, {
         method: 'POST',
         body: JSON.stringify({
           title: postTitle.trim(),
@@ -443,7 +443,7 @@ export function ChatsManagementPanel({
 
   async function handlePublishPost(postId: number) {
     if (!activeChat) return;
-    const res = await authFetch(`/api/chats/${activeChat.id}/posts/${postId}/publish`, { method: 'POST' });
+    const res = await apiFetch(`/api/chats/${activeChat.id}/posts/${postId}/publish`, { method: 'POST' });
     const data = await res.json();
     if (res.ok) {
       setPosts(posts.map((p) => (p.id === postId ? data.post : p)));
@@ -453,7 +453,7 @@ export function ChatsManagementPanel({
 
   async function handleDeletePost(postId: number) {
     if (!activeChat) return;
-    const res = await authFetch(`/api/chats/${activeChat.id}/posts/${postId}`, { method: 'DELETE' });
+    const res = await apiFetch(`/api/chats/${activeChat.id}/posts/${postId}`, { method: 'DELETE' });
     if (res.ok) setPosts(posts.filter((p) => p.id !== postId));
   }
 
@@ -902,7 +902,7 @@ export function ModerationPanel({
 
   async function loadModeration() {
     if (!selectedChatId) return;
-    const res = await authFetch(`/api/chats/${selectedChatId}/moderation`);
+    const res = await apiFetch(`/api/chats/${selectedChatId}/moderation`);
     if (res.ok) {
       const data = await res.json();
       setRules(data.rules);
@@ -921,7 +921,7 @@ export function ModerationPanel({
       .split(',')
       .map((w) => w.trim())
       .filter(Boolean);
-    const res = await authFetch(`/api/chats/${selectedChatId}/moderation/rules`, {
+    const res = await apiFetch(`/api/chats/${selectedChatId}/moderation/rules`, {
       method: 'PUT',
       body: JSON.stringify({ ...rules, blockedWords: words }),
     });
@@ -937,7 +937,7 @@ export function ModerationPanel({
   async function addDomain(e: React.FormEvent) {
     e.preventDefault();
     if (!domainInput.trim() || !selectedChatId) return;
-    const res = await authFetch(`/api/chats/${selectedChatId}/moderation/domains`, {
+    const res = await apiFetch(`/api/chats/${selectedChatId}/moderation/domains`, {
       method: 'POST',
       body: JSON.stringify({ listType: domainType, domain: domainInput.trim() }),
     });
@@ -950,14 +950,14 @@ export function ModerationPanel({
 
   async function removeDomain(listType: 'blocked' | 'allowed', id: number) {
     if (!selectedChatId) return;
-    await authFetch(`/api/chats/${selectedChatId}/moderation/domains/${listType}/${id}`, { method: 'DELETE' });
+    await apiFetch(`/api/chats/${selectedChatId}/moderation/domains/${listType}/${id}`, { method: 'DELETE' });
     void loadModeration();
   }
 
   async function runSimulator(e: React.FormEvent) {
     e.preventDefault();
     if (!selectedChatId || !simText.trim()) return;
-    const res = await authFetch(`/api/chats/${selectedChatId}/moderation/test`, {
+    const res = await apiFetch(`/api/chats/${selectedChatId}/moderation/test`, {
       method: 'POST',
       body: JSON.stringify({ text: simText }),
     });
@@ -967,7 +967,7 @@ export function ModerationPanel({
   async function executeManualAction(e: React.FormEvent) {
     e.preventDefault();
     if (!selectedChatId || !targetUserId.trim() || !manualReason.trim()) return;
-    const res = await authFetch(`/api/chats/${selectedChatId}/moderation/actions`, {
+    const res = await apiFetch(`/api/chats/${selectedChatId}/moderation/actions`, {
       method: 'POST',
       body: JSON.stringify({
         telegramUserId: targetUserId.trim(),
@@ -989,7 +989,7 @@ export function ModerationPanel({
 
   async function handleReview(eventId: number, decision: 'approved' | 'dismissed') {
     if (!selectedChatId) return;
-    await authFetch(`/api/chats/${selectedChatId}/moderation/events/${eventId}/review`, {
+    await apiFetch(`/api/chats/${selectedChatId}/moderation/events/${eventId}/review`, {
       method: 'POST',
       body: JSON.stringify({ decision }),
     });
@@ -1338,7 +1338,7 @@ export function TranslationPanel({
 
   async function loadTranslation() {
     if (!selectedChatId) return;
-    const res = await authFetch(`/api/chats/${selectedChatId}/translation`);
+    const res = await apiFetch(`/api/chats/${selectedChatId}/translation`);
     if (res.ok) {
       const data = await res.json();
       const loadedLangs: SupportedLanguage[] = data.supportedLanguages || [];
@@ -1358,7 +1358,7 @@ export function TranslationPanel({
 
   async function saveSettings() {
     if (!selectedChatId || !settings) return;
-    const res = await authFetch(`/api/chats/${selectedChatId}/translation/settings`, {
+    const res = await apiFetch(`/api/chats/${selectedChatId}/translation/settings`, {
       method: 'PUT',
       body: JSON.stringify({ ...settings, provider: 'gemini' }),
     });
@@ -1374,7 +1374,7 @@ export function TranslationPanel({
   async function verifyGeminiIntegration() {
     setVerifying(true);
     try {
-      const res = await authFetch('/api/translation/verify', { method: 'POST' });
+      const res = await apiFetch('/api/translation/verify', { method: 'POST' });
       const data = await res.json();
       const result: TranslationVerificationResult | undefined = data.verification;
       if (result) {
@@ -1399,7 +1399,7 @@ export function TranslationPanel({
     if (!selectedChatId || !sampleText.trim()) return;
     setTranslating(true);
     try {
-      const res = await authFetch(`/api/chats/${selectedChatId}/translation/translate`, {
+      const res = await apiFetch(`/api/chats/${selectedChatId}/translation/translate`, {
         method: 'POST',
         body: JSON.stringify({
           text: sampleText,
@@ -1655,7 +1655,7 @@ export function AutomationPanel({
 
   async function loadAutomation() {
     if (!selectedChatId) return;
-    const res = await authFetch(`/api/chats/${selectedChatId}/automation`);
+    const res = await apiFetch(`/api/chats/${selectedChatId}/automation`);
     if (res.ok) {
       const data = await res.json();
       setJobs(data.jobs || []);
@@ -1668,7 +1668,7 @@ export function AutomationPanel({
   async function createJob(e: React.FormEvent) {
     e.preventDefault();
     if (!selectedChatId || !name.trim()) return;
-    const res = await authFetch(`/api/chats/${selectedChatId}/automation/jobs`, {
+    const res = await apiFetch(`/api/chats/${selectedChatId}/automation/jobs`, {
       method: 'POST',
       body: JSON.stringify({
         name: name.trim(),
@@ -1687,7 +1687,7 @@ export function AutomationPanel({
 
   async function toggleJob(jobId: number, enabled: boolean) {
     if (!selectedChatId) return;
-    await authFetch(`/api/chats/${selectedChatId}/automation/jobs/${jobId}`, {
+    await apiFetch(`/api/chats/${selectedChatId}/automation/jobs/${jobId}`, {
       method: 'PATCH',
       body: JSON.stringify({ enabled }),
     });
@@ -1696,7 +1696,7 @@ export function AutomationPanel({
 
   async function deleteJob(jobId: number) {
     if (!selectedChatId) return;
-    await authFetch(`/api/chats/${selectedChatId}/automation/jobs/${jobId}`, { method: 'DELETE' });
+    await apiFetch(`/api/chats/${selectedChatId}/automation/jobs/${jobId}`, { method: 'DELETE' });
     void loadAutomation();
   }
 
@@ -1803,7 +1803,7 @@ export function AiAssistantPanel({
     if (!selectedChatId || !input.trim()) return;
     setLoading(true);
     try {
-      const res = await authFetch('/api/ai/assist', {
+      const res = await apiFetch('/api/ai/assist', {
         method: 'POST',
         body: JSON.stringify({ chatId: selectedChatId, task, input }),
       });
@@ -1884,7 +1884,7 @@ export function ReactionsPanel({
 
   async function loadReactions() {
     if (!selectedChatId) return;
-    const res = await authFetch(`/api/chats/${selectedChatId}/reactions`);
+    const res = await apiFetch(`/api/chats/${selectedChatId}/reactions`);
     if (res.ok) {
       const data = await res.json();
       setSettings(data.settings);
@@ -1901,7 +1901,7 @@ export function ReactionsPanel({
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
-    const res = await authFetch(`/api/chats/${selectedChatId}/reactions`, {
+    const res = await apiFetch(`/api/chats/${selectedChatId}/reactions`, {
       method: 'PUT',
       body: JSON.stringify({
         enabled: settings.enabled,

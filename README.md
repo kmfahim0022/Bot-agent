@@ -1,6 +1,6 @@
 # AFX GUARD — Resilient Multi-Bot Telegram Management Platform
 
-AFX GUARD is a full-stack, event-driven Telegram Group & Channel Management Platform built with Node.js, Express, Telegraf.js, Drizzle ORM, PostgreSQL, React, Vite, Tailwind CSS, Firebase Auth, and Gemini AI.
+AFX GUARD is a full-stack, event-driven Telegram Group & Channel Management Platform built with Node.js, Express, Telegraf.js, Drizzle ORM, PostgreSQL, React, Vite, Tailwind CSS, and Gemini AI.
 
 ## Reliability & Serverless Architecture
 - **No Long-Running Process Dependency**: Uses official Telegram Bot API Webhooks (`/api/telegram/webhook` and `/api/telegram/webhook/:botRecordId`) and Vercel Serverless Function entrypoints (`api/index.ts`, `api/telegram/webhook.ts`, `api/queue/process.ts`).

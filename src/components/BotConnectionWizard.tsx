@@ -14,7 +14,7 @@ import {
   Trash2,
   Unplug,
 } from 'lucide-react';
-import { authFetch } from '../lib/firebase.ts';
+import { apiFetch } from '../lib/apiClient.ts';
 import type { ConnectedBot, QueueHealthData } from '../types/afx.ts';
 
 interface BotConnectionWizardProps {
@@ -49,7 +49,7 @@ export function BotConnectionWizard({
 
   async function loadQueueHealth() {
     try {
-      const res = await authFetch('/api/queue/health');
+      const res = await apiFetch('/api/queue/health');
       if (res.ok) {
         setQueueHealth(await res.json());
       }
@@ -64,7 +64,7 @@ export function BotConnectionWizard({
     if (!token) return;
     setConnecting(true);
     try {
-      const res = await authFetch('/api/bots/connect', {
+      const res = await apiFetch('/api/bots/connect', {
         method: 'POST',
         body: JSON.stringify({ botToken: token }),
       });
@@ -88,7 +88,7 @@ export function BotConnectionWizard({
   async function handleVerifyBot(botRecordId: number) {
     setVerifyingId(botRecordId);
     try {
-      const res = await authFetch(`/api/bots/${botRecordId}/verify`, { method: 'POST' });
+      const res = await apiFetch(`/api/bots/${botRecordId}/verify`, { method: 'POST' });
       const data = await res.json();
       if (!res.ok) {
         throw new Error(data.error || 'Verification failed');
@@ -105,7 +105,7 @@ export function BotConnectionWizard({
   async function handleDisconnectBot(botRecordId: number, purge: boolean) {
     setDisconnectingId(botRecordId);
     try {
-      const res = await authFetch(`/api/bots/${botRecordId}/disconnect`, {
+      const res = await apiFetch(`/api/bots/${botRecordId}/disconnect`, {
         method: 'POST',
         body: JSON.stringify({ purge }),
       });
@@ -130,7 +130,7 @@ export function BotConnectionWizard({
   async function handleProcessQueue() {
     setProcessingQueue(true);
     try {
-      const res = await authFetch('/api/queue/process', { method: 'POST' });
+      const res = await apiFetch('/api/queue/process', { method: 'POST' });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Queue processing failed');
       const r = data.queueResult;
@@ -147,7 +147,7 @@ export function BotConnectionWizard({
   async function handleRetryJob(jobId: number) {
     setRetryingJobId(jobId);
     try {
-      const res = await authFetch(`/api/queue/jobs/${jobId}/retry`, { method: 'POST' });
+      const res = await apiFetch(`/api/queue/jobs/${jobId}/retry`, { method: 'POST' });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Retry failed');
       onNotify(`Job #${jobId} re-queued and processed`);

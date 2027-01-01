@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Download, Lock, ShieldAlert, UserPlus, CheckCircle2, AlertTriangle } from 'lucide-react';
-import { authFetch } from '../lib/firebase.ts';
+import { apiFetch } from '../lib/apiClient.ts';
 import type { ChatSettingsItem, DbUser, SecurityEventItem, SupportedLanguage } from '../types/afx.ts';
 
 /* 9. ANALYTICS PANEL */
@@ -34,7 +34,7 @@ export function AnalyticsPanel({
   async function loadAnalytics() {
     const q = new URLSearchParams({ timeframe });
     if (!scopeAll && selectedChatId) q.set('chatId', String(selectedChatId));
-    const res = await authFetch(`/api/analytics?${q.toString()}`);
+    const res = await apiFetch(`/api/analytics?${q.toString()}`);
     if (res.ok) setSummary((await res.json()).summary);
   }
 
@@ -42,7 +42,7 @@ export function AnalyticsPanel({
     try {
       const q = new URLSearchParams({ timeframe, format });
       if (!scopeAll && selectedChatId) q.set('chatId', String(selectedChatId));
-      const res = await authFetch(`/api/analytics/export?${q.toString()}`);
+      const res = await apiFetch(`/api/analytics/export?${q.toString()}`);
       if (!res.ok) throw new Error('Export failed');
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
@@ -208,7 +208,7 @@ export function AdminManagementPanel({
 
   async function loadAdmins() {
     if (!selectedChatId) return;
-    const res = await authFetch(`/api/chats/${selectedChatId}/admins`);
+    const res = await apiFetch(`/api/chats/${selectedChatId}/admins`);
     if (res.ok) {
       const data = await res.json();
       setOwners(data.owners || []);
@@ -224,7 +224,7 @@ export function AdminManagementPanel({
   async function addAdmin(e: React.FormEvent) {
     e.preventDefault();
     if (!selectedChatId || !tgUserId.trim()) return;
-    const res = await authFetch(`/api/chats/${selectedChatId}/admins`, {
+    const res = await apiFetch(`/api/chats/${selectedChatId}/admins`, {
       method: 'POST',
       body: JSON.stringify({
         telegramUserId: tgUserId.trim(),
@@ -246,7 +246,7 @@ export function AdminManagementPanel({
 
   async function removeAdmin(adminId: number) {
     if (!selectedChatId) return;
-    const res = await authFetch(`/api/chats/${selectedChatId}/admins/${adminId}`, { method: 'DELETE' });
+    const res = await apiFetch(`/api/chats/${selectedChatId}/admins/${adminId}`, { method: 'DELETE' });
     if (res.ok) {
       onNotify('Administrator removed');
       void loadAdmins();
@@ -348,17 +348,17 @@ export function SecurityCenterPanel({
   }, [selectedChatId]);
 
   async function loadSecurity() {
-    const evRes = await authFetch('/api/security/events');
+    const evRes = await apiFetch('/api/security/events');
     if (evRes.ok) setEvents((await evRes.json()).events || []);
     if (selectedChatId) {
-      const cRes = await authFetch(`/api/chats/${selectedChatId}`);
+      const cRes = await apiFetch(`/api/chats/${selectedChatId}`);
       if (cRes.ok) setSettings((await cRes.json()).settings);
     }
   }
 
   async function requestTwoStep(action: 'emergency_lockdown' | 'disable_moderation') {
     if (!selectedChatId) return;
-    const res = await authFetch(`/api/chats/${selectedChatId}/approvals/request`, {
+    const res = await apiFetch(`/api/chats/${selectedChatId}/approvals/request`, {
       method: 'POST',
       body: JSON.stringify({
         action,
@@ -376,7 +376,7 @@ export function SecurityCenterPanel({
 
   async function confirmTwoStep(approvalId: string) {
     if (!selectedChatId) return;
-    const res = await authFetch(`/api/chats/${selectedChatId}/approvals/${approvalId}/confirm`, { method: 'POST' });
+    const res = await apiFetch(`/api/chats/${selectedChatId}/approvals/${approvalId}/confirm`, { method: 'POST' });
     const data = await res.json();
     if (res.ok) {
       onNotify(`Confirmed & executed: ${data.executed}`);
@@ -388,7 +388,7 @@ export function SecurityCenterPanel({
 
   async function toggleAiOwner(aiEnabled: boolean) {
     if (!selectedChatId) return;
-    const res = await authFetch(`/api/chats/${selectedChatId}/settings`, {
+    const res = await apiFetch(`/api/chats/${selectedChatId}/settings`, {
       method: 'PATCH',
       body: JSON.stringify({ aiEnabled }),
     });
@@ -402,7 +402,7 @@ export function SecurityCenterPanel({
   }
 
   async function resolveEvent(id: number) {
-    const res = await authFetch(`/api/security/events/${id}/resolve`, { method: 'POST' });
+    const res = await apiFetch(`/api/security/events/${id}/resolve`, { method: 'POST' });
     if (res.ok) void loadSecurity();
   }
 
@@ -506,7 +506,7 @@ export function ActivityLogsPanel() {
   }, [page]);
 
   async function loadLogs(p: number) {
-    const res = await authFetch(`/api/audit-logs?page=${p}`);
+    const res = await apiFetch(`/api/audit-logs?page=${p}`);
     if (res.ok) setLogs((await res.json()).logs || []);
   }
 
@@ -571,12 +571,12 @@ export function BackupPanel({
   }, []);
 
   async function loadBackups() {
-    const res = await authFetch('/api/backups');
+    const res = await apiFetch('/api/backups');
     if (res.ok) setBackups((await res.json()).backups || []);
   }
 
   async function createBackup(scope: 'chat' | 'full') {
-    const res = await authFetch('/api/backups/create', {
+    const res = await apiFetch('/api/backups/create', {
       method: 'POST',
       body: JSON.stringify({
         chatId: scope === 'chat' ? selectedChatId : null,
@@ -604,7 +604,7 @@ export function BackupPanel({
 
   async function downloadProjectZip() {
     try {
-      const res = await authFetch('/api/project/download-zip');
+      const res = await apiFetch('/api/project/download-zip');
       if (!res.ok) throw new Error('ZIP download failed');
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
@@ -682,14 +682,14 @@ export function IntegrationsPanel({ onNotify }: { onNotify: (m: string, err?: bo
   }, []);
 
   async function loadIntegrations() {
-    const res = await authFetch('/api/integrations');
+    const res = await apiFetch('/api/integrations');
     if (res.ok) setEnvStatus((await res.json()).environmentStatus);
   }
 
   async function saveAlertWebhook(e: React.FormEvent) {
     e.preventDefault();
     if (!alertUrl.trim()) return;
-    const res = await authFetch('/api/integrations/webhook_alert', {
+    const res = await apiFetch('/api/integrations/webhook_alert', {
       method: 'PUT',
       body: JSON.stringify({
         displayName: 'Security Alert Webhook',
@@ -775,7 +775,7 @@ export function SettingsPanel({
 
   async function savePrefs(e: React.FormEvent) {
     e.preventDefault();
-    const res = await authFetch('/api/auth/preferences', {
+    const res = await apiFetch('/api/auth/preferences', {
       method: 'PUT',
       body: JSON.stringify({
         displayName,
@@ -794,7 +794,7 @@ export function SettingsPanel({
   }
 
   async function clearPersonalData() {
-    const res = await authFetch('/api/privacy/personal-data', { method: 'DELETE' });
+    const res = await apiFetch('/api/privacy/personal-data', { method: 'DELETE' });
     if (res.ok) onNotify('Personal backups and Telegram account link cleared');
   }
 
@@ -885,7 +885,7 @@ export function HelpDocsPanel() {
             <li>Import the GitHub repo into Vercel (uses <span className="font-mono text-white">vercel.json</span> serverless routes).</li>
             <li>Set <span className="font-mono text-white">SQL_HOST</span>, <span className="font-mono text-white">SQL_USER</span>, <span className="font-mono text-white">SQL_PASSWORD</span>, <span className="font-mono text-white">SQL_DB_NAME</span>, <span className="font-mono text-white">ENCRYPTION_KEY</span>, <span className="font-mono text-white">APP_URL</span>, <span className="font-mono text-white">CRON_SECRET</span>, <span className="font-mono text-white">TRANSLATION_PROVIDER_API_KEY</span>, and <span className="font-mono text-white">TRANSLATION_PROVIDER_URL</span>.</li>
             <li>Deploy on Vercel to receive your HTTPS production domain.</li>
-            <li>Sign in to AFX GUARD and open <strong>Connect Bot</strong>.</li>
+            <li>Open AFX GUARD and go to <strong>Connect Bot</strong>.</li>
             <li>Paste your Bot Token → click <strong>Connect Bot</strong> to register <span className="font-mono text-white">/api/telegram/webhook/:id</span>.</li>
             <li>Click <strong>Verify Connection</strong> and send <span className="font-mono text-white">/start</span> in Telegram to test delivery.</li>
           </ol>

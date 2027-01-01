@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   Activity,
   BarChart3,
@@ -10,7 +9,6 @@ import {
   LayoutDashboard,
   Link2,
   Lock,
-  LogOut,
   Menu,
   Megaphone,
   Plug,
@@ -22,7 +20,6 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { LoginScreen } from './components/LoginScreen.tsx';
 import { BotConnectionWizard } from './components/BotConnectionWizard.tsx';
 import {
   AiAssistantPanel,
@@ -43,7 +40,7 @@ import {
   SecurityCenterPanel,
   SettingsPanel,
 } from './components/DashboardPanelsB.tsx';
-import { auth, authFetch, logOut } from './lib/firebase.ts';
+import { apiFetch } from './lib/apiClient.ts';
 import type { ConnectedBot, DbUser, NavSection, OverviewData, SupportedLanguage, TelegramChat } from './types/afx.ts';
 
 const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: typeof LayoutDashboard }> = [
@@ -67,8 +64,6 @@ const NAV_ITEMS: Array<{ id: NavSection; label: string; icon: typeof LayoutDashb
 ];
 
 export default function App() {
-  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
-  const [authReady, setAuthReady] = useState(false);
   const [dbUser, setDbUser] = useState<DbUser | null>(null);
   const [languages, setLanguages] = useState<SupportedLanguage[]>([]);
   const [section, setSection] = useState<NavSection>('overview');
@@ -80,27 +75,14 @@ export default function App() {
   const [selectedChatId, setSelectedChatId] = useState<number | null>(null);
   const [overview, setOverview] = useState<OverviewData | null>(null);
   const [toast, setToast] = useState<{ msg: string; isError: boolean } | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (u) => {
-      setFirebaseUser(u);
-      setAuthReady(true);
-      if (u) {
-        void bootstrapSession();
-      } else {
-        setDbUser(null);
-        setBots([]);
-        setSelectedBotRecordId(null);
-        setChats([]);
-        setOverview(null);
-      }
-    });
-    return () => unsub();
+    void bootstrapSession();
   }, []);
 
   useEffect(() => {
-    if (firebaseUser) {
+    if (dbUser) {
       void refreshChats(selectedBotRecordId);
     }
   }, [selectedBotRecordId]);
@@ -114,10 +96,10 @@ export default function App() {
     setLoading(true);
     try {
       const [meRes, botsRes, chatsRes, ovRes] = await Promise.all([
-        authFetch('/api/auth/me'),
-        authFetch('/api/bots'),
-        authFetch('/api/chats'),
-        authFetch('/api/overview'),
+        apiFetch('/api/auth/me'),
+        apiFetch('/api/bots'),
+        apiFetch('/api/chats'),
+        apiFetch('/api/overview'),
       ]);
       if (meRes.ok) {
         const me = await meRes.json();
@@ -146,9 +128,9 @@ export default function App() {
   async function refreshChats(botIdFilter: number | null = selectedBotRecordId) {
     const qs = botIdFilter ? `?botRecordId=${botIdFilter}` : '';
     const [botsRes, chatsRes, ovRes] = await Promise.all([
-      authFetch('/api/bots'),
-      authFetch(`/api/chats${qs}`),
-      authFetch(`/api/overview${qs}`),
+      apiFetch('/api/bots'),
+      apiFetch(`/api/chats${qs}`),
+      apiFetch(`/api/overview${qs}`),
     ]);
     if (botsRes.ok) {
       setBots((await botsRes.json()).bots || []);
@@ -163,18 +145,6 @@ export default function App() {
       }
     }
     if (ovRes.ok) setOverview(await ovRes.json());
-  }
-
-  if (!authReady) {
-    return (
-      <div className="min-h-screen bg-[#09090b] flex items-center justify-center text-sm text-[#a1a1aa]">
-        Initializing AFX GUARD...
-      </div>
-    );
-  }
-
-  if (!firebaseUser) {
-    return <LoginScreen />;
   }
 
   const currentNav = NAV_ITEMS.find((n) => n.id === section) || NAV_ITEMS[0];
@@ -235,19 +205,11 @@ export default function App() {
           })}
         </nav>
 
-        <div className="p-3 border-t border-[#27272a] flex items-center justify-between gap-2">
+        <div className="p-3 border-t border-[#27272a]">
           <div className="min-w-0">
-            <div className="text-xs font-medium text-white truncate">{dbUser?.displayName || firebaseUser.email}</div>
-            <div className="text-[11px] text-[#71717a] truncate">{firebaseUser.email}</div>
+            <div className="text-xs font-medium text-white truncate">{dbUser?.displayName || 'AFX Operator'}</div>
+            <div className="text-[11px] text-[#71717a] truncate">Direct Control Workspace</div>
           </div>
-          <button
-            type="button"
-            onClick={() => void logOut()}
-            title="Sign out"
-            className="p-2 rounded-lg text-[#a1a1aa] hover:text-white hover:bg-[#18181b] cursor-pointer shrink-0"
-          >
-            <LogOut className="w-4 h-4" />
-          </button>
         </div>
       </aside>
 

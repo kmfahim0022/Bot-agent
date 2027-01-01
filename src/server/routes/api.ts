@@ -291,9 +291,9 @@ apiRouter.post('/telegram/webhook/:botRecordId', (req, res) => {
 apiRouter.all('/queue/process', async (req: AuthRequest, res, next) => {
   const cronSecret = process.env['CRON_SECRET']?.trim();
   const authHeader = String(req.headers.authorization || '');
-  if (cronSecret && authHeader.startsWith('Bearer ')) {
+  if (authHeader.startsWith('Bearer ')) {
     const bearer = authHeader.slice('Bearer '.length).trim();
-    if (timingSafeEqualStr(bearer, cronSecret)) {
+    if (cronSecret && timingSafeEqualStr(bearer, cronSecret)) {
       try {
         const queueResult = await processPendingModerationJobs(dispatchQueuedTelegramUpdate, 20);
         await runAutomationTick(getBotInstance);
@@ -304,6 +304,8 @@ apiRouter.all('/queue/process', async (req: AuthRequest, res, next) => {
         return;
       }
     }
+    res.status(401).json({ error: 'Invalid cron authorization secret' });
+    return;
   }
   next();
 });
