@@ -1,0 +1,6 @@
+{
+  "name": "AFX GUARD",
+  "description": "Advanced all-in-one Telegram channel and group management platform with multi-chat moderation, translation, automation, analytics, and security auditing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
