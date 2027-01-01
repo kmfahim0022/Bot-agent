@@ -21,6 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { BotConnectionWizard } from './components/BotConnectionWizard.tsx';
+import { BroadcastModal } from './components/BroadcastModal.tsx';
 import {
   AiAssistantPanel,
   AutomationPanel,
@@ -76,6 +77,7 @@ export default function App() {
   const [overview, setOverview] = useState<OverviewData | null>(null);
   const [toast, setToast] = useState<{ msg: string; isError: boolean } | null>(null);
   const [loading, setLoading] = useState(true);
+  const [broadcastOpen, setBroadcastOpen] = useState(false);
 
   useEffect(() => {
     void bootstrapSession();
@@ -231,13 +233,25 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setBroadcastOpen(true)}
+              title="Broadcast announcement across all connected Telegram groups"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#dc2626] hover:bg-[#b91c1c] text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Megaphone className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Broadcast</span>
+              <span className="font-mono text-[11px] bg-black/25 px-1.5 py-0.5 rounded">
+                {chats.filter((c) => c.status !== 'disconnected' && (c.chatType === 'group' || c.chatType === 'supergroup')).length}
+              </span>
+            </button>
             {bots.length > 0 && (
               <select
                 value={selectedBotRecordId ?? ''}
                 onChange={(e) => setSelectedBotRecordId(e.target.value ? Number(e.target.value) : null)}
                 aria-label="Active Bot Workspace"
-                className="max-w-[160px] px-2.5 py-1.5 rounded-lg border border-[#27272a] bg-[#121215] text-xs text-white truncate"
+                className="max-w-[140px] sm:max-w-[160px] px-2.5 py-1.5 rounded-lg border border-[#27272a] bg-[#121215] text-xs text-white truncate"
               >
                 <option value="">All Connected Bots</option>
                 {bots.map((b) => (
@@ -252,7 +266,7 @@ export default function App() {
                 value={selectedChatId ?? ''}
                 onChange={(e) => setSelectedChatId(Number(e.target.value))}
                 aria-label="Active Telegram Chat"
-                className="max-w-[180px] sm:max-w-[240px] px-3 py-1.5 rounded-lg border border-[#27272a] bg-[#121215] text-xs text-white truncate"
+                className="max-w-[160px] sm:max-w-[240px] px-3 py-1.5 rounded-lg border border-[#27272a] bg-[#121215] text-xs text-white truncate"
               >
                 {chats.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -377,6 +391,16 @@ export default function App() {
           )}
         </main>
       </div>
+
+      <BroadcastModal
+        open={broadcastOpen}
+        onClose={() => setBroadcastOpen(false)}
+        chats={chats}
+        bots={bots}
+        selectedBotRecordId={selectedBotRecordId}
+        onNotify={notify}
+        onBroadcastComplete={() => void refreshChats()}
+      />
     </div>
   );
 }

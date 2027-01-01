@@ -20,6 +20,7 @@ import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { db } from '../../db/index.ts';
 import {
   allowedDomains,
+  analyticsEvents,
   auditLogs,
   automationJobs,
   automationLogs,
@@ -77,6 +78,7 @@ import { initializeOrSyncChat, recordSecurityEvent } from '../bot/chatService.ts
 import { checkChatAccess, requireAuth, type AuthRequest } from '../middleware/auth.ts';
 import { decryptText, encryptText, sha256Hex, timingSafeEqualStr } from '../utils/crypto.ts';
 import { logger } from '../utils/logger.ts';
+import { withExponentialBackoff } from '../utils/retry.ts';
 
 export const apiRouter = express.Router();
 
@@ -2087,6 +2089,179 @@ apiRouter.delete('/chats/:chatId/posts/:postId', async (req: AuthRequest, res) =
   }
   await db.delete(scheduledMessages).where(and(eq(scheduledMessages.id, postId), eq(scheduledMessages.chatId, chatId)));
   res.json({ deleted: true });
+});
+
+// Instant broadcast announcement across all connected Telegram groups
+apiRouter.post('/broadcast/groups', async (req: AuthRequest, res) => {
+  const schema = z.object({
+    message: z.string().trim().min(1, 'Announcement message is required').max(4096, 'Telegram message limit is 4096 characters'),
+    parseMode: z.enum(['HTML', 'Markdown', 'plain']).default('HTML'),
+    pinMessage: z.boolean().default(false),
+    disableNotification: z.boolean().default(false),
+    botRecordId: z.number().int().positive().nullable().optional(),
+    chatIds: z.array(z.number().int().positive()).max(100).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid broadcast payload' });
+    return;
+  }
+
+  const accessibleChatIds = await getAccessibleChatIds(req.dbUser!.id);
+  if (accessibleChatIds.length === 0) {
+    res.status(400).json({ error: 'No connected Telegram groups found. Register a group first.' });
+    return;
+  }
+
+  const chatRows = await db
+    .select()
+    .from(telegramChats)
+    .where(inArray(telegramChats.id, accessibleChatIds))
+    .orderBy(desc(telegramChats.updatedAt));
+
+  const targetFilterSet = parsed.data.chatIds ? new Set(parsed.data.chatIds) : null;
+  const targetGroups = chatRows.filter((c) => {
+    if (c.status === 'disconnected') return false;
+    if (c.chatType !== 'group' && c.chatType !== 'supergroup') return false;
+    if (parsed.data.botRecordId && c.botRecordId !== parsed.data.botRecordId) return false;
+    if (targetFilterSet && !targetFilterSet.has(c.id)) return false;
+    return true;
+  });
+
+  if (targetGroups.length === 0) {
+    res.status(400).json({ error: 'No active connected Telegram groups matched your selection.' });
+    return;
+  }
+
+  const botPool = new Map<number | null, Telegraf | null>();
+  const results: Array<{
+    chatId: number;
+    telegramChatId: string;
+    title: string;
+    status: 'sent' | 'failed' | 'skipped';
+    telegramMessageId?: string;
+    pinned?: boolean;
+    error?: string;
+  }> = [];
+
+  for (const group of targetGroups) {
+    const access = await checkChatAccess(req.dbUser!.id, group.id, 'canPublish');
+    if (!access.allowed && !access.isOwner) {
+      results.push({
+        chatId: group.id,
+        telegramChatId: group.telegramChatId,
+        title: group.title,
+        status: 'skipped',
+        error: 'Publish permission required for this group',
+      });
+      continue;
+    }
+
+    const botKey = group.botRecordId ?? null;
+    if (!botPool.has(botKey)) {
+      botPool.set(botKey, await resolveBotByRecordId(botKey));
+    }
+    const bot = botPool.get(botKey) ?? null;
+    if (!bot) {
+      results.push({
+        chatId: group.id,
+        telegramChatId: group.telegramChatId,
+        title: group.title,
+        status: 'failed',
+        error: 'No active Telegram bot token connected for this group',
+      });
+      continue;
+    }
+
+    try {
+      const sendOptions: { parse_mode?: 'HTML' | 'Markdown'; disable_notification?: boolean } = {
+        disable_notification: parsed.data.disableNotification,
+      };
+      if (parsed.data.parseMode === 'HTML') sendOptions.parse_mode = 'HTML';
+      if (parsed.data.parseMode === 'Markdown') sendOptions.parse_mode = 'Markdown';
+
+      const sent = await withExponentialBackoff(() =>
+        bot.telegram.sendMessage(group.telegramChatId, parsed.data.message, sendOptions),
+      );
+
+      let pinned = false;
+      if (parsed.data.pinMessage) {
+        try {
+          await bot.telegram.pinChatMessage(group.telegramChatId, sent.message_id, {
+            disable_notification: true,
+          });
+          pinned = true;
+        } catch (pinErr) {
+          logger.warn('broadcast', 'Announcement sent but pin skipped (missing permission)', {
+            chatId: group.id,
+            error: pinErr instanceof Error ? pinErr.message : String(pinErr),
+          });
+        }
+      }
+
+      await db.insert(analyticsEvents).values({
+        chatId: group.id,
+        eventType: 'broadcast_sent',
+        dataSource: 'telegram_api',
+        metricValue: 1,
+        metadata: {
+          telegramMessageId: String(sent.message_id),
+          parseMode: parsed.data.parseMode,
+          pinned,
+        },
+        expiresAt: new Date(Date.now() + 90 * 86400 * 1000),
+      });
+
+      results.push({
+        chatId: group.id,
+        telegramChatId: group.telegramChatId,
+        title: group.title,
+        status: 'sent',
+        telegramMessageId: String(sent.message_id),
+        pinned,
+      });
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      logger.warn('broadcast', 'Group broadcast delivery failed', {
+        chatId: group.id,
+        telegramChatId: group.telegramChatId,
+        error: errMsg,
+      });
+      results.push({
+        chatId: group.id,
+        telegramChatId: group.telegramChatId,
+        title: group.title,
+        status: 'failed',
+        error: errMsg,
+      });
+    }
+  }
+
+  const sentCount = results.filter((r) => r.status === 'sent').length;
+  const failedCount = results.filter((r) => r.status !== 'sent').length;
+
+  await writeAudit({
+    userId: req.dbUser!.id,
+    actorEmail: req.dbUser!.email,
+    action: 'instant_group_broadcast',
+    resourceType: 'telegram_group_broadcast',
+    details: {
+      totalTargets: targetGroups.length,
+      sentCount,
+      failedCount,
+      parseMode: parsed.data.parseMode,
+      pinMessage: parsed.data.pinMessage,
+    },
+    ipAddress: req.ip,
+  });
+
+  res.json({
+    ok: sentCount > 0,
+    totalTargets: targetGroups.length,
+    sentCount,
+    failedCount,
+    results,
+  });
 });
 
 // AI Assistant endpoint

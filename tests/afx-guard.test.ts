@@ -309,6 +309,13 @@ test('API security rejects invalid cron secrets, invalid webhook secrets, and ma
     });
     assert.equal(webhookRes.status, 401);
 
+    const badBroadcastRes = await fetch(`${baseUrl}/api/broadcast/groups`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: '   ' }),
+    });
+    assert.equal(badBroadcastRes.status, 400);
+
     const webhookMissingUpdateId = await fetch(`${baseUrl}/api/telegram/webhook`, {
       method: 'POST',
       headers: {
