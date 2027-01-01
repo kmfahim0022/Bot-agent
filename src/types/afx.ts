@@ -192,7 +192,7 @@ export interface ModerationRulesItem {
 
 export interface TranslationSettingsItem {
   enabled: boolean;
-  provider: 'gemini' | 'libretranslate';
+  provider: 'gemini';
   autoDetect: boolean;
   autoTranslateMessages: boolean;
   autoTranslateChannelPosts: boolean;
@@ -200,6 +200,32 @@ export interface TranslationSettingsItem {
   targetLanguage: string;
   displayMode: 'bilingual' | 'translation_only';
   supportedLanguages: string[];
+}
+
+export interface TranslationUsageStats {
+  totalRequests: number;
+  liveApiCalls: number;
+  cacheHits: number;
+  failedCalls: number;
+  totalCharacters: number;
+  avgLatencyMs: number;
+  lastUsedAt: string | null;
+  lastError: string | null;
+  model: string;
+  endpoint: string;
+}
+
+export interface TranslationVerificationResult {
+  ok: boolean;
+  configured: boolean;
+  keySource: 'TRANSLATION_PROVIDER_API_KEY' | 'GEMINI_API_KEY' | 'missing';
+  endpoint: string;
+  model: string;
+  latencyMs: number;
+  detectedLanguage?: string;
+  sampleTranslatedText?: string;
+  errorCode?: string;
+  error?: string;
 }
 
 export interface ReactionSettingsItem {

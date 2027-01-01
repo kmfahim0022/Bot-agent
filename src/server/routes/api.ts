@@ -55,7 +55,17 @@ import {
   processPendingModerationJobs,
   retryDeadLetterJob,
 } from '../engines/queueEngine.ts';
-import { SUPPORTED_LANGUAGES, translateChatText } from '../engines/translationEngine.ts';
+import {
+  DEFAULT_GEMINI_TRANSLATION_ENDPOINT,
+  GEMINI_TRANSLATION_MODEL,
+  getGeminiTranslationConfig,
+  getTranslationUsageStats,
+  normalizeLanguageInput,
+  SUPPORTED_LANGUAGES,
+  translateChatText,
+  TranslationError,
+  verifyGeminiTranslationIntegration,
+} from '../engines/translationEngine.ts';
 import {
   dispatchQueuedTelegramUpdate,
   evictCachedBot,
@@ -1727,7 +1737,7 @@ apiRouter.post('/chats/:chatId/moderation/test', async (req: AuthRequest, res) =
   res.json({ verdict });
 });
 
-// Translation routes
+// Translation routes (Google Gemini API)
 apiRouter.get('/chats/:chatId/translation', async (req: AuthRequest, res) => {
   const chatId = Number(req.params['chatId']);
   const access = await checkChatAccess(req.dbUser!.id, chatId);
@@ -1736,7 +1746,7 @@ apiRouter.get('/chats/:chatId/translation', async (req: AuthRequest, res) => {
     return;
   }
 
-  const [settingsRows, historyRows] = await Promise.all([
+  const [settingsRows, historyRows, usageStats] = await Promise.all([
     db.select().from(translationSettings).where(eq(translationSettings.chatId, chatId)).limit(1),
     db
       .select()
@@ -1744,16 +1754,43 @@ apiRouter.get('/chats/:chatId/translation', async (req: AuthRequest, res) => {
       .where(eq(translationHistory.chatId, chatId))
       .orderBy(desc(translationHistory.createdAt))
       .limit(40),
+    getTranslationUsageStats(chatId),
   ]);
 
+  let providerStatus: {
+    gemini: string;
+    endpoint: string;
+    model: string;
+    keySource: string;
+    endpointError?: string;
+  };
+  try {
+    const cfg = getGeminiTranslationConfig();
+    providerStatus = {
+      gemini: cfg.configured ? 'ready' : 'missing_api_key',
+      endpoint: cfg.endpoint,
+      model: cfg.model,
+      keySource: cfg.keySource,
+    };
+  } catch (err) {
+    providerStatus = {
+      gemini: 'invalid_endpoint',
+      endpoint: DEFAULT_GEMINI_TRANSLATION_ENDPOINT,
+      model: GEMINI_TRANSLATION_MODEL,
+      keySource: 'missing',
+      endpointError: err instanceof Error ? err.message : 'Invalid TRANSLATION_PROVIDER_URL',
+    };
+  }
+
+  const rawSettings = settingsRows[0] ?? null;
+  const normalizedSettings = rawSettings ? { ...rawSettings, provider: 'gemini' as const } : null;
+
   res.json({
-    settings: settingsRows[0] ?? null,
+    settings: normalizedSettings,
     history: historyRows,
     supportedLanguages: SUPPORTED_LANGUAGES,
-    providerStatus: {
-      gemini: isAiConfigured() ? 'ready' : 'missing_api_key',
-      libretranslate: process.env['TRANSLATION_PROVIDER_URL'] ? 'ready' : 'unconfigured',
-    },
+    providerStatus,
+    usageStats,
   });
 });
 
@@ -1766,12 +1803,12 @@ apiRouter.put('/chats/:chatId/translation/settings', async (req: AuthRequest, re
   }
   const schema = z.object({
     enabled: z.boolean().optional(),
-    provider: z.enum(['gemini', 'libretranslate']).optional(),
+    provider: z.literal('gemini').optional(),
     autoDetect: z.boolean().optional(),
     autoTranslateMessages: z.boolean().optional(),
     autoTranslateChannelPosts: z.boolean().optional(),
-    sourceLanguage: z.string().min(2).max(10).optional(),
-    targetLanguage: z.string().min(2).max(10).optional(),
+    sourceLanguage: z.string().min(2).max(32).optional(),
+    targetLanguage: z.string().min(2).max(32).optional(),
     displayMode: z.enum(['bilingual', 'translation_only']).optional(),
   });
   const parsed = schema.safeParse(req.body);
@@ -1780,13 +1817,29 @@ apiRouter.put('/chats/:chatId/translation/settings', async (req: AuthRequest, re
     return;
   }
 
-  const updated = await db
-    .update(translationSettings)
-    .set({ ...parsed.data, updatedAt: new Date() })
-    .where(eq(translationSettings.chatId, chatId))
-    .returning();
+  try {
+    const payload = {
+      ...parsed.data,
+      provider: 'gemini' as const,
+      ...(parsed.data.sourceLanguage ? { sourceLanguage: normalizeLanguageInput(parsed.data.sourceLanguage).code } : {}),
+      ...(parsed.data.targetLanguage ? { targetLanguage: normalizeLanguageInput(parsed.data.targetLanguage).code } : {}),
+      updatedAt: new Date(),
+    };
 
-  res.json({ settings: updated[0] });
+    const updated = await db
+      .update(translationSettings)
+      .set(payload)
+      .where(eq(translationSettings.chatId, chatId))
+      .returning();
+
+    res.json({ settings: updated[0] });
+  } catch (err) {
+    if (err instanceof TranslationError) {
+      res.status(err.statusCode).json({ error: err.message, errorCode: err.code });
+      return;
+    }
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid translation settings' });
+  }
 });
 
 apiRouter.post('/chats/:chatId/translation/translate', async (req: AuthRequest, res) => {
@@ -1798,14 +1851,13 @@ apiRouter.post('/chats/:chatId/translation/translate', async (req: AuthRequest, 
   }
   const schema = z.object({
     text: z.string().min(1).max(4000),
-    sourceLanguage: z.string().optional(),
-    targetLanguage: z.string().optional(),
+    sourceLanguage: z.string().min(2).max(32).optional(),
+    targetLanguage: z.string().min(2).max(32).optional(),
     displayMode: z.enum(['bilingual', 'translation_only']).optional(),
-    provider: z.enum(['gemini', 'libretranslate']).optional(),
   });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: 'Provide text to translate' });
+    res.status(400).json({ error: 'Provide text (1-4000 chars) to translate' });
     return;
   }
   try {
@@ -1815,12 +1867,20 @@ apiRouter.post('/chats/:chatId/translation/translate', async (req: AuthRequest, 
       sourceLanguage: parsed.data.sourceLanguage,
       targetLanguage: parsed.data.targetLanguage,
       displayMode: parsed.data.displayMode,
-      providerOverride: parsed.data.provider,
     });
     res.json({ result });
   } catch (err) {
-    res.status(502).json({ error: err instanceof Error ? err.message : 'Translation provider error' });
+    if (err instanceof TranslationError) {
+      res.status(err.statusCode).json({ error: err.message, errorCode: err.code });
+      return;
+    }
+    res.status(502).json({ error: err instanceof Error ? err.message : 'Google Gemini translation error' });
   }
+});
+
+apiRouter.post('/translation/verify', async (_req: AuthRequest, res) => {
+  const verification = await verifyGeminiTranslationIntegration();
+  res.status(verification.ok ? 200 : verification.configured ? 502 : 503).json({ verification });
 });
 
 // Reactions routes
@@ -2465,6 +2525,15 @@ apiRouter.get('/integrations', async (req: AuthRequest, res) => {
   ]);
 
   const activeConnectedBot = userBots.find((b) => b.status === 'connected');
+  let geminiTranslation = 'missing_api_key';
+  let geminiTranslationEndpoint = DEFAULT_GEMINI_TRANSLATION_ENDPOINT;
+  try {
+    const cfg = getGeminiTranslationConfig();
+    geminiTranslation = cfg.configured ? 'ready' : 'missing_api_key';
+    geminiTranslationEndpoint = cfg.endpoint;
+  } catch {
+    geminiTranslation = 'invalid_endpoint';
+  }
 
   res.json({
     integrations: rows,
@@ -2473,7 +2542,9 @@ apiRouter.get('/integrations', async (req: AuthRequest, res) => {
       telegramBotUsername: activeConnectedBot?.botUsername || getBotUsername(),
       connectedBotsCount: userBots.length,
       geminiAi: isAiConfigured() ? 'connected' : 'awaiting_env_key',
-      libreTranslate: process.env['TRANSLATION_PROVIDER_URL'] ? 'configured' : 'optional',
+      geminiTranslation,
+      geminiTranslationEndpoint,
+      geminiTranslationModel: GEMINI_TRANSLATION_MODEL,
       webhookUrl: process.env['APP_URL'] ? `${process.env['APP_URL'].replace(/\/$/, '')}/api/telegram/webhook` : null,
     },
   });

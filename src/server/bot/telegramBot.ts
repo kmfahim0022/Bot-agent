@@ -17,7 +17,7 @@ import {
 import { classifyMessageWithAi } from '../engines/aiEngine.ts';
 import { evaluateMessageModeration } from '../engines/moderationEngine.ts';
 import { applyAutomaticReaction } from '../engines/reactionEngine.ts';
-import { SUPPORTED_LANGUAGES, translateChatText } from '../engines/translationEngine.ts';
+import { normalizeLanguageInput, SUPPORTED_LANGUAGES, translateChatText } from '../engines/translationEngine.ts';
 import { logger } from '../utils/logger.ts';
 import { withExponentialBackoff } from '../utils/retry.ts';
 import { getChatModerationContext, initializeOrSyncChat, recordSecurityEvent } from './chatService.ts';
@@ -376,20 +376,28 @@ export function createTelegramBot(
   });
 
   bot.command('language', async (ctx) => {
-    const arg = ctx.message.text.split(/\s+/)[1]?.toLowerCase();
-    const supported = SUPPORTED_LANGUAGES.find((l) => l.code === arg);
-    if (!supported) {
+    const arg = ctx.message.text.split(/\s+/).slice(1).join(' ').trim();
+    if (!arg) {
       const codes = SUPPORTED_LANGUAGES.map((l) => `${l.code} (${l.name})`).join(', ');
-      await ctx.reply(`Specify a valid language code.\nSupported: ${codes}`);
+      await ctx.reply(`Specify a target language code or name (e.g. /language bn or /language it).\nPopular: ${codes}\nOther ISO language codes are also supported.`);
+      return;
+    }
+
+    let resolvedLang: { code: string; name: string };
+    try {
+      resolvedLang = normalizeLanguageInput(arg);
+    } catch (err) {
+      const codes = SUPPORTED_LANGUAGES.map((l) => `${l.code} (${l.name})`).join(', ');
+      await ctx.reply(`${err instanceof Error ? err.message : 'Invalid language.'}\nPopular: ${codes}`);
       return;
     }
 
     if (ctx.chat.type === 'private' && ctx.from) {
       await db
         .update(users)
-        .set({ preferredLanguage: supported.code, updatedAt: new Date() })
+        .set({ preferredLanguage: resolvedLang.code, updatedAt: new Date() })
         .where(eq(users.telegramUserId, String(ctx.from.id)));
-      await ctx.reply(`Your personal preferred language is now ${supported.name} (${supported.code}).`);
+      await ctx.reply(`Your personal preferred language is now ${resolvedLang.name} (${resolvedLang.code}).`);
       return;
     }
 
@@ -403,9 +411,9 @@ export function createTelegramBot(
     if (!chat) return;
     await db
       .update(translationSettings)
-      .set({ targetLanguage: supported.code, updatedAt: new Date() })
+      .set({ provider: 'gemini', targetLanguage: resolvedLang.code, updatedAt: new Date() })
       .where(eq(translationSettings.chatId, chat.id));
-    await ctx.reply(`Chat translation target language set to ${supported.name} (${supported.code}).`);
+    await ctx.reply(`Chat translation target language set to ${resolvedLang.name} (${resolvedLang.code}).`);
   });
 
   bot.command('translate', async (ctx) => {
@@ -414,12 +422,14 @@ export function createTelegramBot(
       await ctx.reply('Use /translate inside a registered group.');
       return;
     }
-    const parts = ctx.message.text.split(/\s+/);
-    const maybeLang = parts[1]?.toLowerCase();
-    const isLang = SUPPORTED_LANGUAGES.some((l) => l.code === maybeLang);
+    const parts = ctx.message.text.trim().split(/\s+/);
+    const maybeLang = parts[1]?.toLowerCase() || '';
+    const isPresetLang = SUPPORTED_LANGUAGES.some((l) => l.code === maybeLang);
+    const isIsoLikeCode = /^[a-z]{2}(-[a-z]{2,4})?$/.test(maybeLang);
     const replyMsg = 'reply_to_message' in ctx.message ? ctx.message.reply_to_message : undefined;
     const replyText = replyMsg && 'text' in replyMsg ? replyMsg.text : '';
-    const inlineText = isLang ? parts.slice(2).join(' ') : parts.slice(1).join(' ');
+    const useLangArg = isPresetLang || (isIsoLikeCode && (parts.length > 2 || Boolean(replyText)));
+    const inlineText = useLangArg ? parts.slice(2).join(' ') : parts.slice(1).join(' ');
     const textToTranslate = (inlineText || replyText).trim();
 
     if (!textToTranslate) {
@@ -431,7 +441,7 @@ export function createTelegramBot(
       const result = await translateChatText({
         chatId: chat.id,
         text: textToTranslate,
-        targetLanguage: isLang ? maybeLang : undefined,
+        targetLanguage: useLangArg ? maybeLang : undefined,
       });
       await ctx.reply(result.formattedOutput);
     } catch (err) {

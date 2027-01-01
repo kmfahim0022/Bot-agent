@@ -670,7 +670,9 @@ export function IntegrationsPanel({ onNotify }: { onNotify: (m: string, err?: bo
     telegramBot: string;
     telegramBotUsername: string | null;
     geminiAi: string;
-    libreTranslate: string;
+    geminiTranslation: string;
+    geminiTranslationEndpoint: string;
+    geminiTranslationModel: string;
     webhookUrl: string | null;
   } | null>(null);
   const [alertUrl, setAlertUrl] = useState('');
@@ -725,12 +727,14 @@ export function IntegrationsPanel({ onNotify }: { onNotify: (m: string, err?: bo
           </div>
 
           <div className="border border-[#27272a] bg-[#121215] rounded-xl p-5">
-            <div className="text-xs text-[#a1a1aa] mb-1">Gemini AI Engine</div>
+            <div className="text-xs text-[#a1a1aa] mb-1">Google Gemini Translation &amp; AI</div>
             <div className="text-sm font-mono text-white flex items-center gap-2">
-              {envStatus.geminiAi === 'connected' ? <CheckCircle2 className="w-4 h-4 text-emerald-400" /> : <AlertTriangle className="w-4 h-4 text-amber-400" />}
-              {envStatus.geminiAi}
+              {envStatus.geminiTranslation === 'ready' ? <CheckCircle2 className="w-4 h-4 text-emerald-400" /> : <AlertTriangle className="w-4 h-4 text-amber-400" />}
+              {envStatus.geminiTranslation} ({envStatus.geminiTranslationModel})
             </div>
-            <div className="text-xs text-[#71717a] mt-1">Used for AI Assistant &amp; Gemini Translation</div>
+            <div className="text-xs text-[#71717a] mt-1 font-mono break-all">
+              {envStatus.geminiTranslationEndpoint} · TRANSLATION_PROVIDER_API_KEY
+            </div>
           </div>
 
           <div className="border border-[#27272a] bg-[#121215] rounded-xl p-5">
@@ -879,7 +883,7 @@ export function HelpDocsPanel() {
             <li>Download source ZIP from <strong>Database &amp; Backup</strong> and push to GitHub.</li>
             <li>Create a PostgreSQL database (Supabase Free or Cloud SQL) and run <span className="font-mono text-white">npm run db:push</span>.</li>
             <li>Import the GitHub repo into Vercel (uses <span className="font-mono text-white">vercel.json</span> serverless routes).</li>
-            <li>Set <span className="font-mono text-white">SQL_HOST</span>, <span className="font-mono text-white">SQL_USER</span>, <span className="font-mono text-white">SQL_PASSWORD</span>, <span className="font-mono text-white">SQL_DB_NAME</span>, <span className="font-mono text-white">ENCRYPTION_KEY</span>, <span className="font-mono text-white">APP_URL</span>, and <span className="font-mono text-white">CRON_SECRET</span>.</li>
+            <li>Set <span className="font-mono text-white">SQL_HOST</span>, <span className="font-mono text-white">SQL_USER</span>, <span className="font-mono text-white">SQL_PASSWORD</span>, <span className="font-mono text-white">SQL_DB_NAME</span>, <span className="font-mono text-white">ENCRYPTION_KEY</span>, <span className="font-mono text-white">APP_URL</span>, <span className="font-mono text-white">CRON_SECRET</span>, <span className="font-mono text-white">TRANSLATION_PROVIDER_API_KEY</span>, and <span className="font-mono text-white">TRANSLATION_PROVIDER_URL</span>.</li>
             <li>Deploy on Vercel to receive your HTTPS production domain.</li>
             <li>Sign in to AFX GUARD and open <strong>Connect Bot</strong>.</li>
             <li>Paste your Bot Token → click <strong>Connect Bot</strong> to register <span className="font-mono text-white">/api/telegram/webhook/:id</span>.</li>

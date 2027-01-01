@@ -23,6 +23,8 @@ import type {
   SupportedLanguage,
   TelegramChat,
   TranslationSettingsItem,
+  TranslationUsageStats,
+  TranslationVerificationResult,
 } from '../types/afx.ts';
 
 interface SharedProps {
@@ -1311,13 +1313,24 @@ export function TranslationPanel({
 }) {
   const [settings, setSettings] = useState<TranslationSettingsItem | null>(null);
   const [languages, setLanguages] = useState<SupportedLanguage[]>([]);
-  const [providerStatus, setProviderStatus] = useState<Record<string, string>>({});
+  const [providerStatus, setProviderStatus] = useState<{
+    gemini?: string;
+    endpoint?: string;
+    model?: string;
+    keySource?: string;
+    endpointError?: string;
+  }>({});
+  const [usageStats, setUsageStats] = useState<TranslationUsageStats | null>(null);
   const [history, setHistory] = useState<
     Array<{ id: number; sourceLanguage: string; targetLanguage: string; sourceText: string; translatedText: string; cachedHit: boolean; createdAt: string }>
   >([]);
+  const [customTargetMode, setCustomTargetMode] = useState(false);
+  const [testTargetLang, setTestTargetLang] = useState('');
   const [sampleText, setSampleText] = useState('');
   const [sampleOutput, setSampleOutput] = useState('');
   const [translating, setTranslating] = useState(false);
+  const [verifying, setVerifying] = useState(false);
+  const [verification, setVerification] = useState<TranslationVerificationResult | null>(null);
 
   useEffect(() => {
     if (selectedChatId) void loadTranslation();
@@ -1328,10 +1341,16 @@ export function TranslationPanel({
     const res = await authFetch(`/api/chats/${selectedChatId}/translation`);
     if (res.ok) {
       const data = await res.json();
+      const loadedLangs: SupportedLanguage[] = data.supportedLanguages || [];
       setSettings(data.settings);
-      setLanguages(data.supportedLanguages || []);
+      setLanguages(loadedLangs);
       setProviderStatus(data.providerStatus || {});
+      setUsageStats(data.usageStats || null);
       setHistory(data.history || []);
+      if (data.settings?.targetLanguage) {
+        const isPreset = loadedLangs.some((l) => l.code === data.settings.targetLanguage);
+        setCustomTargetMode(!isPreset);
+      }
     }
   }
 
@@ -1341,10 +1360,38 @@ export function TranslationPanel({
     if (!selectedChatId || !settings) return;
     const res = await authFetch(`/api/chats/${selectedChatId}/translation/settings`, {
       method: 'PUT',
-      body: JSON.stringify(settings),
+      body: JSON.stringify({ ...settings, provider: 'gemini' }),
     });
-    if (res.ok) onNotify('Translation configuration saved');
-    else onNotify('Failed to update translation settings', true);
+    const data = await res.json();
+    if (res.ok) {
+      if (data.settings) setSettings(data.settings);
+      onNotify('Google Gemini translation configuration saved');
+    } else {
+      onNotify(data.error || 'Failed to update translation settings', true);
+    }
+  }
+
+  async function verifyGeminiIntegration() {
+    setVerifying(true);
+    try {
+      const res = await authFetch('/api/translation/verify', { method: 'POST' });
+      const data = await res.json();
+      const result: TranslationVerificationResult | undefined = data.verification;
+      if (result) {
+        setVerification(result);
+        if (result.ok) {
+          onNotify(`Google Gemini translation verified (${result.latencyMs}ms)`);
+        } else {
+          onNotify(result.error || 'Gemini verification failed', true);
+        }
+      } else {
+        onNotify(data.error || 'Verification failed', true);
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Verification request failed', true);
+    } finally {
+      setVerifying(false);
+    }
   }
 
   async function runTranslate(e: React.FormEvent) {
@@ -1354,10 +1401,13 @@ export function TranslationPanel({
     try {
       const res = await authFetch(`/api/chats/${selectedChatId}/translation/translate`, {
         method: 'POST',
-        body: JSON.stringify({ text: sampleText }),
+        body: JSON.stringify({
+          text: sampleText,
+          ...(testTargetLang.trim() ? { targetLanguage: testTargetLang.trim() } : {}),
+        }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error);
+      if (!res.ok) throw new Error(data.error || 'Translation failed');
       setSampleOutput(data.result.formattedOutput);
       void loadTranslation();
     } catch (err) {
@@ -1367,19 +1417,89 @@ export function TranslationPanel({
     }
   }
 
+  const isPresetSelected = Boolean(settings && languages.some((l) => l.code === settings.targetLanguage));
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-semibold text-white">Multilingual Translation Engine</h2>
+          <h2 className="text-xl font-semibold text-white">Google Gemini Translation Engine</h2>
           <p className="text-sm text-[#a1a1aa]">
-            17 supported languages · Provider status: Gemini ({providerStatus['gemini'] || 'checking'}) · LibreTranslate ({providerStatus['libretranslate'] || 'optional'})
+            Official Google Gemini API ({providerStatus.model || 'gemini-helium'}) · Status:{' '}
+            <span className={providerStatus.gemini === 'ready' ? 'text-emerald-400 font-mono' : 'text-amber-400 font-mono'}>
+              {providerStatus.gemini || 'checking'}
+            </span>
+            {providerStatus.endpoint ? ` · Endpoint: ${providerStatus.endpoint}` : ''}
           </p>
+          {providerStatus.endpointError && (
+            <p className="text-xs text-red-400 mt-1">{providerStatus.endpointError}</p>
+          )}
         </div>
-        <button type="button" onClick={saveSettings} className="px-4 py-2 rounded-lg bg-[#dc2626] hover:bg-[#b91c1c] text-sm font-medium text-white cursor-pointer">
-          Save Translation Config
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={verifyGeminiIntegration}
+            disabled={verifying}
+            className="px-3.5 py-2 rounded-lg border border-[#27272a] bg-[#121215] hover:bg-[#18181b] text-sm font-medium text-white cursor-pointer flex items-center gap-1.5"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${verifying ? 'animate-spin' : ''}`} />
+            {verifying ? 'Verifying...' : 'Verify Gemini API'}
+          </button>
+          <button type="button" onClick={saveSettings} className="px-4 py-2 rounded-lg bg-[#dc2626] hover:bg-[#b91c1c] text-sm font-medium text-white cursor-pointer">
+            Save Translation Config
+          </button>
+        </div>
       </div>
+
+      {verification && (
+        <div
+          className={`border rounded-xl p-4 text-xs flex flex-wrap items-center justify-between gap-3 ${
+            verification.ok ? 'border-emerald-800/60 bg-emerald-950/30 text-emerald-200' : 'border-red-800/60 bg-red-950/30 text-red-200'
+          }`}
+        >
+          <div className="space-y-1">
+            <div className="font-semibold flex items-center gap-1.5">
+              {verification.ok ? <CheckCircle2 className="w-4 h-4 text-emerald-400" /> : <AlertTriangle className="w-4 h-4 text-red-400" />}
+              {verification.ok
+                ? `Gemini API Verified (${verification.latencyMs}ms · key source: ${verification.keySource})`
+                : `Gemini API Verification Failed (${verification.errorCode || 'ERROR'})`}
+            </div>
+            <div className="font-mono opacity-90">
+              {verification.ok
+                ? `Detected: ${verification.detectedLanguage || 'auto'} · Sample: ${verification.sampleTranslatedText}`
+                : verification.error}
+            </div>
+          </div>
+          <span className="font-mono opacity-80">{verification.endpoint}</span>
+        </div>
+      )}
+
+      {usageStats && (
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+          <div className="border border-[#27272a] bg-[#121215] rounded-xl p-3.5">
+            <div className="text-[11px] text-[#a1a1aa]">Live Gemini Calls</div>
+            <div className="text-lg font-semibold text-white font-mono mt-0.5">{usageStats.liveApiCalls}</div>
+          </div>
+          <div className="border border-[#27272a] bg-[#121215] rounded-xl p-3.5">
+            <div className="text-[11px] text-[#a1a1aa]">Cache Hits</div>
+            <div className="text-lg font-semibold text-white font-mono mt-0.5">{usageStats.cacheHits}</div>
+          </div>
+          <div className="border border-[#27272a] bg-[#121215] rounded-xl p-3.5">
+            <div className="text-[11px] text-[#a1a1aa]">Characters Processed</div>
+            <div className="text-lg font-semibold text-white font-mono mt-0.5">{usageStats.totalCharacters.toLocaleString()}</div>
+          </div>
+          <div className="border border-[#27272a] bg-[#121215] rounded-xl p-3.5">
+            <div className="text-[11px] text-[#a1a1aa]">Avg API Latency</div>
+            <div className="text-lg font-semibold text-white font-mono mt-0.5">{usageStats.avgLatencyMs} ms</div>
+          </div>
+          <div className="border border-[#27272a] bg-[#121215] rounded-xl p-3.5">
+            <div className="text-[11px] text-[#a1a1aa]">Failed Requests</div>
+            <div className={`text-lg font-semibold font-mono mt-0.5 ${usageStats.failedCalls > 0 ? 'text-red-400' : 'text-white'}`}>
+              {usageStats.failedCalls}
+            </div>
+          </div>
+        </div>
+      )}
 
       {settings && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -1391,7 +1511,7 @@ export function TranslationPanel({
               </label>
               <label className="flex items-center gap-2 text-[#e4e4e7]">
                 <input type="checkbox" checked={settings.autoDetect} onChange={(e) => setSettings({ ...settings, autoDetect: e.target.checked })} className="accent-[#dc2626]" />
-                Auto-Detect Language
+                Auto-Detect Source Language
               </label>
               <label className="flex items-center gap-2 text-[#e4e4e7]">
                 <input type="checkbox" checked={settings.autoTranslateMessages} onChange={(e) => setSettings({ ...settings, autoTranslateMessages: e.target.checked })} className="accent-[#dc2626]" />
@@ -1403,23 +1523,19 @@ export function TranslationPanel({
               </label>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <div>
-                <span className="text-[#a1a1aa] block mb-1">Provider</span>
+                <span className="text-[#a1a1aa] block mb-1">Target Language (All Languages Supported)</span>
                 <select
-                  value={settings.provider}
-                  onChange={(e) => setSettings({ ...settings, provider: e.target.value as 'gemini' | 'libretranslate' })}
-                  className="w-full px-2.5 py-2 rounded border border-[#27272a] bg-[#09090b] text-white"
-                >
-                  <option value="gemini">Gemini AI</option>
-                  <option value="libretranslate">LibreTranslate</option>
-                </select>
-              </div>
-              <div>
-                <span className="text-[#a1a1aa] block mb-1">Target Language</span>
-                <select
-                  value={settings.targetLanguage}
-                  onChange={(e) => setSettings({ ...settings, targetLanguage: e.target.value })}
+                  value={!customTargetMode && isPresetSelected ? settings.targetLanguage : '__custom__'}
+                  onChange={(e) => {
+                    if (e.target.value === '__custom__') {
+                      setCustomTargetMode(true);
+                    } else {
+                      setCustomTargetMode(false);
+                      setSettings({ ...settings, targetLanguage: e.target.value });
+                    }
+                  }}
                   className="w-full px-2.5 py-2 rounded border border-[#27272a] bg-[#09090b] text-white"
                 >
                   {languages.map((l) => (
@@ -1427,7 +1543,17 @@ export function TranslationPanel({
                       {l.name} ({l.nativeName})
                     </option>
                   ))}
+                  <option value="__custom__">Other language (custom ISO code / name)...</option>
                 </select>
+                {customTargetMode && (
+                  <input
+                    type="text"
+                    value={settings.targetLanguage}
+                    onChange={(e) => setSettings({ ...settings, targetLanguage: e.target.value })}
+                    placeholder="e.g. it, nl, sw, uk, Italian..."
+                    className="mt-2 w-full px-2.5 py-2 rounded border border-[#27272a] bg-[#09090b] text-white font-mono"
+                  />
+                )}
               </div>
               <div>
                 <span className="text-[#a1a1aa] block mb-1">Display Mode</span>
@@ -1439,24 +1565,41 @@ export function TranslationPanel({
                   <option value="bilingual">Original + Translated</option>
                   <option value="translation_only">Translation Only</option>
                 </select>
+                <div className="mt-2 text-[11px] text-[#71717a]">
+                  Provider: <span className="font-mono text-[#d4d4d8]">Google Gemini API ({providerStatus.keySource || 'server env'})</span>
+                </div>
               </div>
             </div>
+            {usageStats?.lastError && (
+              <div className="text-xs text-amber-300 bg-amber-950/30 border border-amber-800/40 rounded-lg px-3 py-2">
+                Last recorded API error: {usageStats.lastError}
+              </div>
+            )}
           </div>
 
           <form onSubmit={runTranslate} className="border border-[#27272a] bg-[#121215] rounded-xl p-5 space-y-3">
-            <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-              <Languages className="w-4 h-4 text-[#dc2626]" />
-              Live Translation &amp; Cache Console
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                <Languages className="w-4 h-4 text-[#dc2626]" />
+                Live Gemini Translation Console
+              </h3>
+              <input
+                type="text"
+                value={testTargetLang}
+                onChange={(e) => setTestTargetLang(e.target.value)}
+                placeholder={`Target (${settings.targetLanguage})`}
+                className="w-36 px-2.5 py-1 rounded border border-[#27272a] bg-[#09090b] text-xs font-mono text-white"
+              />
+            </div>
             <textarea
               rows={3}
               value={sampleText}
               onChange={(e) => setSampleText(e.target.value)}
-              placeholder="Enter text in any supported language..."
+              placeholder="Enter any message (emojis, @usernames, URLs, and <b>Telegram formatting</b> are preserved)..."
               className="w-full px-3 py-2 rounded-lg border border-[#27272a] bg-[#09090b] text-sm text-white"
             />
             <button type="submit" disabled={translating} className="px-4 py-2 rounded-lg bg-[#dc2626] hover:bg-[#b91c1c] text-xs font-medium text-white cursor-pointer">
-              {translating ? 'Translating...' : 'Translate Now'}
+              {translating ? 'Translating via Gemini...' : 'Translate Now'}
             </button>
             {sampleOutput && (
               <pre className="p-3 rounded-lg bg-[#09090b] border border-[#27272a] text-xs text-[#e4e4e7] whitespace-pre-wrap">

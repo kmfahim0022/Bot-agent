@@ -1,19 +1,81 @@
 import { useState } from 'react';
-import { Shield, Lock, Globe, Zap } from 'lucide-react';
-import { signInWithGoogle } from '../lib/firebase.ts';
+import { Eye, EyeOff, Globe, Lock, Mail, Shield, User, Zap } from 'lucide-react';
+import { resetPasswordWithEmail, signInWithEmail, signUpWithEmail } from '../lib/firebase.ts';
+
+function formatAuthError(err: unknown): string {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code)
+      : '';
+
+  switch (code) {
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return 'Invalid email or password.';
+    case 'auth/email-already-in-use':
+      return 'An account with this email already exists. Switch to Sign In instead.';
+    case 'auth/weak-password':
+      return 'Password must be at least 6 characters long.';
+    case 'auth/invalid-email':
+      return 'Please enter a valid email address.';
+    case 'auth/too-many-requests':
+      return 'Too many attempts. Please wait a moment and try again.';
+    case 'auth/operation-not-allowed':
+      return 'Email/Password sign-in is not enabled in Firebase Authentication settings yet.';
+    default:
+      return err instanceof Error ? err.message : 'Authentication failed. Please try again.';
+  }
+}
 
 export function LoginScreen() {
+  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
+  const [displayName, setDisplayName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [imgFailed, setImgFailed] = useState(false);
 
-  const handleSignIn = async () => {
-    setLoading(true);
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
     setError(null);
+    setNotice(null);
+
+    if (!email.trim() || !password) {
+      setError('Enter both your email address and password.');
+      return;
+    }
+
+    setLoading(true);
     try {
-      await signInWithGoogle();
+      if (mode === 'signup') {
+        await signUpWithEmail(email, password, displayName);
+      } else {
+        await signInWithEmail(email, password);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Sign-in failed. Check popup blocker settings.');
+      setError(formatAuthError(err));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleResetPassword = async () => {
+    setError(null);
+    setNotice(null);
+    if (!email.trim()) {
+      setError('Enter your email address first to receive a password reset link.');
+      return;
+    }
+    setLoading(true);
+    try {
+      await resetPasswordWithEmail(email);
+      setNotice('Password reset instructions sent to your email address.');
+    } catch (err) {
+      setError(formatAuthError(err));
     } finally {
       setLoading(false);
     }
@@ -62,7 +124,7 @@ export function LoginScreen() {
             <div className="flex items-start gap-3">
               <Globe className="w-4 h-4 text-[#dc2626] mt-0.5 shrink-0" />
               <div className="text-xs text-[#d4d4d8]">
-                17-language translation engine with PostgreSQL caching and provider abstraction.
+                Multilingual translation engine with PostgreSQL caching and formatting preservation.
               </div>
             </div>
             <div className="flex items-start gap-3">
@@ -75,11 +137,44 @@ export function LoginScreen() {
         </div>
 
         <div className="p-8 lg:p-10 flex flex-col justify-center bg-[#0d0d10]">
-          <div className="mb-6">
-            <h3 className="text-lg font-semibold text-white mb-1">Operator Sign In</h3>
+          <div className="mb-5">
+            <h3 className="text-lg font-semibold text-white mb-1">
+              {mode === 'signin' ? 'Operator Sign In' : 'Create Operator Account'}
+            </h3>
             <p className="text-sm text-[#a1a1aa]">
-              Authenticate with your Google account to manage registered chats or onboard new Telegram groups and channels.
+              {mode === 'signin'
+                ? 'Sign in with your email and password to manage registered Telegram groups and channels.'
+                : 'Register an operator account with your email and password.'}
             </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1 p-1 mb-5 rounded-lg border border-[#27272a] bg-[#09090b]">
+            <button
+              type="button"
+              onClick={() => {
+                setMode('signin');
+                setError(null);
+                setNotice(null);
+              }}
+              className={`py-2 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                mode === 'signin' ? 'bg-[#18181b] text-white' : 'text-[#a1a1aa] hover:text-white'
+              }`}
+            >
+              Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode('signup');
+                setError(null);
+                setNotice(null);
+              }}
+              className={`py-2 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                mode === 'signup' ? 'bg-[#18181b] text-white' : 'text-[#a1a1aa] hover:text-white'
+              }`}
+            >
+              Create Account
+            </button>
           </div>
 
           {error && (
@@ -88,14 +183,97 @@ export function LoginScreen() {
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={handleSignIn}
-            disabled={loading}
-            className="w-full py-3 px-4 rounded-lg bg-[#dc2626] hover:bg-[#b91c1c] disabled:opacity-60 text-white text-sm font-medium transition-colors cursor-pointer whitespace-nowrap"
-          >
-            {loading ? 'Signing in...' : 'Continue with Google'}
-          </button>
+          {notice && (
+            <div className="mb-4 p-3 rounded-lg border border-emerald-500/40 bg-emerald-500/10 text-xs text-emerald-200">
+              {notice}
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit} className="space-y-4">
+            {mode === 'signup' && (
+              <div>
+                <label className="block text-xs text-[#a1a1aa] mb-1.5">Display Name</label>
+                <div className="relative">
+                  <User className="w-4 h-4 text-[#71717a] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    placeholder="AFX Operator"
+                    autoComplete="name"
+                    className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-[#27272a] bg-[#09090b] text-sm text-white placeholder-[#52525b] focus:outline-none focus:border-[#dc2626]"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div>
+              <label className="block text-xs text-[#a1a1aa] mb-1.5">Email Address</label>
+              <div className="relative">
+                <Mail className="w-4 h-4 text-[#71717a] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="operator@example.com"
+                  autoComplete="email"
+                  className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-[#27272a] bg-[#09090b] text-sm text-white placeholder-[#52525b] focus:outline-none focus:border-[#dc2626]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-xs text-[#a1a1aa]">Password</label>
+                {mode === 'signin' && (
+                  <button
+                    type="button"
+                    onClick={() => void handleResetPassword()}
+                    disabled={loading}
+                    className="text-[11px] text-[#a1a1aa] hover:text-white cursor-pointer"
+                  >
+                    Forgot password?
+                  </button>
+                )}
+              </div>
+              <div className="relative">
+                <Lock className="w-4 h-4 text-[#71717a] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••"
+                  autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+                  className="w-full pl-9 pr-10 py-2.5 rounded-lg border border-[#27272a] bg-[#09090b] text-sm text-white placeholder-[#52525b] focus:outline-none focus:border-[#dc2626]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[#71717a] hover:text-white cursor-pointer"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full py-3 px-4 rounded-lg bg-[#dc2626] hover:bg-[#b91c1c] disabled:opacity-60 text-white text-sm font-medium transition-colors cursor-pointer whitespace-nowrap"
+            >
+              {loading
+                ? mode === 'signup'
+                  ? 'Creating account...'
+                  : 'Signing in...'
+                : mode === 'signup'
+                  ? 'Create Account'
+                  : 'Sign In'}
+            </button>
+          </form>
 
           <p className="mt-6 text-xs text-[#71717a] leading-relaxed">
             Sessions are cryptographically verified server-side. Bot tokens and private API keys remain strictly on the server.

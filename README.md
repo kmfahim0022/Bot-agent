@@ -20,7 +20,7 @@ No free-tier hosting stack guarantees 100% uptime or sub-second instant moderati
 2. **Provision PostgreSQL**: Create a free PostgreSQL database (Cloud SQL or Supabase PostgreSQL) and note `SQL_HOST`, `SQL_USER`, `SQL_PASSWORD`, and `SQL_DB_NAME`.
 3. **Push Database Schema**: Run `npm run db:push` against your PostgreSQL instance to create all 28 tables (including `telegram_bots`, `webhook_updates`, and `moderation_jobs`).
 4. **Import Repository into Vercel**: Connect your GitHub repo on Vercel; `vercel.json` automatically builds the Vite frontend and mounts `api/` serverless functions.
-5. **Configure Environment Variables**: Set `SQL_HOST`, `SQL_USER`, `SQL_PASSWORD`, `SQL_DB_NAME`, `ENCRYPTION_KEY`, `APP_URL` (your HTTPS Vercel domain), `CRON_SECRET`, and optional `GEMINI_API_KEY`.
+5. **Configure Environment Variables**: Set `SQL_HOST`, `SQL_USER`, `SQL_PASSWORD`, `SQL_DB_NAME`, `ENCRYPTION_KEY`, `APP_URL` (your HTTPS Vercel domain), `CRON_SECRET`, `TRANSLATION_PROVIDER_API_KEY`, `TRANSLATION_PROVIDER_URL` (`https://generativelanguage.googleapis.com`), and `GEMINI_API_KEY`.
 6. **Deploy**: Trigger the Vercel deployment and confirm `GET /api/health` returns `{ "status": "ok", "databaseOk": true }`.
 7. **Connect Your Bot**: Sign in to AFX GUARD, open **Connect Bot**, paste your `@BotFather` token, and click **Connect Bot**. AFX GUARD verifies `getMe`, calls `setWebhook`, and inspects `getWebhookInfo`.
 8. **Verify & Test**: Click **Verify Connection**, send `/start` or a test message in your Telegram group, and check **Queue & DB Health** for processed jobs.

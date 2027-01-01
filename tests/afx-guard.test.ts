@@ -7,7 +7,16 @@ import {
   extractUrlsAndDomains,
   type ModerationRuleConfig,
 } from '../src/server/engines/moderationEngine.ts';
-import { formatTranslationDisplay, getTranslationProvider, SUPPORTED_LANGUAGES } from '../src/server/engines/translationEngine.ts';
+import {
+  DEFAULT_GEMINI_TRANSLATION_ENDPOINT,
+  formatTranslationDisplay,
+  getGeminiTranslationConfig,
+  getTranslationProvider,
+  normalizeLanguageInput,
+  SUPPORTED_LANGUAGES,
+  TranslationError,
+  validateGeminiEndpointUrl,
+} from '../src/server/engines/translationEngine.ts';
 import { pickReactionEmoji } from '../src/server/engines/reactionEngine.ts';
 import { buildAnalyticsCsv } from '../src/server/engines/analyticsEngine.ts';
 import { computeBackoffSeconds, extractUpdateMetadata } from '../src/server/engines/queueEngine.ts';
@@ -202,13 +211,46 @@ test('Violence moderation distinguishes credible threats (queued for human revie
   assert.equal(newsContext.flagged, false);
 });
 
-test('Translation configuration covers 17 languages and display modes', () => {
+test('Google Gemini translation config covers named & custom languages, SSRF validation, and display modes', () => {
   assert.equal(SUPPORTED_LANGUAGES.length, 17);
+  for (const code of ['bn', 'en', 'hi', 'ur', 'ar', 'zh', 'ja', 'ko', 'ru', 'fr', 'de', 'es']) {
+    assert.ok(SUPPORTED_LANGUAGES.some((l) => l.code === code), `Missing required language ${code}`);
+  }
   assert.equal(getTranslationProvider('gemini').name, 'gemini');
-  assert.equal(getTranslationProvider('libretranslate').name, 'libretranslate');
+  assert.equal(getTranslationProvider().name, 'gemini');
 
-  const bilingual = formatTranslationDisplay('Hola', 'Hello', 'es', 'en', 'bilingual');
-  assert.ok(bilingual.includes('Hola') && bilingual.includes('Hello'));
+  assert.deepEqual(normalizeLanguageInput('auto'), { code: 'auto', name: 'Auto-Detect' });
+  assert.deepEqual(normalizeLanguageInput('bn'), { code: 'bn', name: 'Bengali' });
+  assert.deepEqual(normalizeLanguageInput('it'), { code: 'it', name: 'it' });
+  assert.deepEqual(normalizeLanguageInput('Swahili'), { code: 'swahili', name: 'Swahili' });
+  assert.throws(() => normalizeLanguageInput('!!!invalid$$$'), TranslationError);
+
+  assert.equal(validateGeminiEndpointUrl(''), DEFAULT_GEMINI_TRANSLATION_ENDPOINT);
+  assert.equal(
+    validateGeminiEndpointUrl('https://generativelanguage.googleapis.com/v1beta'),
+    'https://generativelanguage.googleapis.com',
+  );
+  assert.throws(() => validateGeminiEndpointUrl('http://127.0.0.1:5000'), TranslationError);
+  assert.throws(() => validateGeminiEndpointUrl('http://169.254.169.254/latest'), TranslationError);
+
+  const cfg = getGeminiTranslationConfig({
+    TRANSLATION_PROVIDER_API_KEY: 'test-key-123',
+    TRANSLATION_PROVIDER_URL: 'https://generativelanguage.googleapis.com/',
+  });
+  assert.equal(cfg.configured, true);
+  assert.equal(cfg.keySource, 'TRANSLATION_PROVIDER_API_KEY');
+  assert.equal(cfg.endpoint, 'https://generativelanguage.googleapis.com');
+  assert.equal(cfg.model, 'gemini-helium');
+
+  const unconfigured = getGeminiTranslationConfig({
+    TRANSLATION_PROVIDER_API_KEY: '',
+    GEMINI_API_KEY: 'MY_GEMINI_API_KEY',
+  });
+  assert.equal(unconfigured.configured, false);
+  assert.equal(unconfigured.keySource, 'missing');
+
+  const bilingual = formatTranslationDisplay('Hola @user https://t.me/test 🔥', 'Hello @user https://t.me/test 🔥', 'es', 'en', 'bilingual');
+  assert.ok(bilingual.includes('Hola') && bilingual.includes('Hello') && bilingual.includes('@user') && bilingual.includes('🔥'));
 
   const only = formatTranslationDisplay('Hola', 'Hello', 'es', 'en', 'translation_only');
   assert.equal(only, 'Hello');
@@ -267,6 +309,9 @@ test('API security rejects unauthenticated bot/queue requests and invalid webhoo
 
     const queueHealthRes = await fetch(`${baseUrl}/api/queue/health`);
     assert.equal(queueHealthRes.status, 401);
+
+    const verifyTranslationRes = await fetch(`${baseUrl}/api/translation/verify`, { method: 'POST' });
+    assert.equal(verifyTranslationRes.status, 401);
 
     const queueCronWrongSecret = await fetch(`${baseUrl}/api/queue/process`, {
       headers: { Authorization: 'Bearer wrong-cron-secret' },
