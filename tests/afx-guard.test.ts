@@ -316,6 +316,31 @@ test('API security rejects invalid cron secrets, invalid webhook secrets, and ma
     });
     assert.equal(badBroadcastRes.status, 400);
 
+    const badBroadcastBtnRes = await fetch(`${baseUrl}/api/broadcast/groups`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message: 'Check announcement',
+        targetTypes: ['channel'],
+        buttons: [{ text: 'Open', url: 'javascript:alert(1)' }],
+      }),
+    });
+    assert.equal(badBroadcastBtnRes.status, 400);
+
+    const badBulkReviewRes = await fetch(`${baseUrl}/api/chats/1/moderation/events/bulk-review`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ eventIds: [], decision: 'approved' }),
+    });
+    assert.ok([400, 403].includes(badBulkReviewRes.status));
+
+    const badResolveRestrictionRes = await fetch(`${baseUrl}/api/chats/1/moderation/restrictions/1/resolve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision: 'invalid_action' }),
+    });
+    assert.ok([400, 403].includes(badResolveRestrictionRes.status));
+
     const webhookMissingUpdateId = await fetch(`${baseUrl}/api/telegram/webhook`, {
       method: 'POST',
       headers: {

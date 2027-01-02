@@ -1559,6 +1559,159 @@ apiRouter.post('/chats/:chatId/moderation/events/:eventId/review', async (req: A
   res.json({ event: updated[0] });
 });
 
+apiRouter.post('/chats/:chatId/moderation/events/bulk-review', async (req: AuthRequest, res) => {
+  const chatId = Number(req.params['chatId']);
+  const access = await checkChatAccess(req.dbUser!.id, chatId, 'canManageModeration');
+  if (!access.allowed) {
+    res.status(403).json({ error: 'Moderation permission required' });
+    return;
+  }
+  const schema = z.object({
+    eventIds: z.array(z.number().int().positive()).min(1).max(100),
+    decision: z.enum(['approved', 'dismissed']),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Select one or more moderation events to review' });
+    return;
+  }
+
+  const updated = await db
+    .update(moderationEvents)
+    .set({ reviewStatus: parsed.data.decision, moderatorUserId: req.dbUser!.id })
+    .where(and(eq(moderationEvents.chatId, chatId), inArray(moderationEvents.id, parsed.data.eventIds)))
+    .returning();
+
+  await writeAudit({
+    chatId,
+    userId: req.dbUser!.id,
+    actorEmail: req.dbUser!.email,
+    action: `moderation_bulk_review_${parsed.data.decision}`,
+    resourceType: 'moderation_event',
+    resourceId: parsed.data.eventIds.join(','),
+    details: { count: updated.length, decision: parsed.data.decision },
+    ipAddress: req.ip,
+  });
+
+  res.json({ updatedCount: updated.length, decision: parsed.data.decision, events: updated });
+});
+
+apiRouter.post('/chats/:chatId/moderation/restrictions/:restrictionId/resolve', async (req: AuthRequest, res) => {
+  const chatId = Number(req.params['chatId']);
+  const restrictionId = Number(req.params['restrictionId']);
+  const access = await checkChatAccess(req.dbUser!.id, chatId, 'canManageModeration');
+  if (!access.allowed) {
+    res.status(403).json({ error: 'Moderation permission required' });
+    return;
+  }
+  const schema = z.object({
+    decision: z.enum(['lift', 'approve_appeal', 'reject_appeal']),
+    reason: z.string().max(300).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid restriction resolution payload' });
+    return;
+  }
+
+  const rows = await db
+    .select()
+    .from(userRestrictions)
+    .where(and(eq(userRestrictions.id, restrictionId), eq(userRestrictions.chatId, chatId)))
+    .limit(1);
+
+  const restriction = rows[0];
+  if (!restriction) {
+    res.status(404).json({ error: 'Restriction record not found' });
+    return;
+  }
+
+  const chatRows = await db.select().from(telegramChats).where(eq(telegramChats.id, chatId)).limit(1);
+  const chat = chatRows[0];
+  let telegramSynced = false;
+
+  if (parsed.data.decision !== 'reject_appeal' && chat) {
+    const bot = await getBotForChat(chatId);
+    const uidNum = Number(restriction.telegramUserId);
+    if (bot && Number.isFinite(uidNum)) {
+      try {
+        if (restriction.restrictionType === 'ban') {
+          await bot.telegram.unbanChatMember(chat.telegramChatId, uidNum, { only_if_banned: true });
+        } else {
+          await bot.telegram.restrictChatMember(chat.telegramChatId, uidNum, {
+            permissions: {
+              can_send_messages: true,
+              can_send_audios: true,
+              can_send_documents: true,
+              can_send_photos: true,
+              can_send_videos: true,
+              can_send_other_messages: true,
+            },
+          });
+        }
+        telegramSynced = true;
+      } catch (err) {
+        logger.warn('moderation', 'Failed to lift restriction in Telegram API', {
+          chatId,
+          restrictionId,
+          error: String(err),
+        });
+      }
+    }
+  }
+
+  const isLifted = parsed.data.decision !== 'reject_appeal';
+  const nextAppealStatus =
+    parsed.data.decision === 'approve_appeal'
+      ? 'approved'
+      : parsed.data.decision === 'reject_appeal'
+        ? 'rejected'
+        : restriction.appealStatus;
+
+  const updatedRows = await db
+    .update(userRestrictions)
+    .set({
+      active: !isLifted,
+      liftedAt: isLifted ? new Date() : null,
+      appealStatus: nextAppealStatus,
+    })
+    .where(and(eq(userRestrictions.id, restrictionId), eq(userRestrictions.chatId, chatId)))
+    .returning();
+
+  if (isLifted) {
+    await db.insert(moderationEvents).values({
+      chatId,
+      telegramUserId: restriction.telegramUserId,
+      telegramUsername: restriction.telegramUsername,
+      action: restriction.restrictionType === 'ban' ? 'unban' : 'unmute',
+      reason:
+        parsed.data.reason ||
+        (parsed.data.decision === 'approve_appeal' ? 'User appeal approved by moderator' : 'Restriction lifted by moderator'),
+      category: 'appeal_review',
+      severity: 'low',
+      moderatorUserId: req.dbUser!.id,
+      expiresAt: new Date(Date.now() + 30 * 86400 * 1000),
+    });
+  }
+
+  await writeAudit({
+    chatId,
+    userId: req.dbUser!.id,
+    actorEmail: req.dbUser!.email,
+    action: `restriction_${parsed.data.decision}`,
+    resourceType: 'user_restriction',
+    resourceId: String(restrictionId),
+    details: {
+      telegramUserId: restriction.telegramUserId,
+      restrictionType: restriction.restrictionType,
+      telegramSynced,
+    },
+    ipAddress: req.ip,
+  });
+
+  res.json({ restriction: updatedRows[0], telegramSynced });
+});
+
 apiRouter.post('/chats/:chatId/moderation/actions', async (req: AuthRequest, res) => {
   const chatId = Number(req.params['chatId']);
   const access = await checkChatAccess(req.dbUser!.id, chatId, 'canManageModeration');
@@ -2091,7 +2244,39 @@ apiRouter.delete('/chats/:chatId/posts/:postId', async (req: AuthRequest, res) =
   res.json({ deleted: true });
 });
 
-// Instant broadcast announcement across all connected Telegram groups
+// Instant broadcast announcement across connected Telegram groups and/or channels
+apiRouter.get('/broadcast/history', async (req: AuthRequest, res) => {
+  const rows = await db
+    .select()
+    .from(auditLogs)
+    .where(and(eq(auditLogs.userId, req.dbUser!.id), eq(auditLogs.action, 'instant_group_broadcast')))
+    .orderBy(desc(auditLogs.createdAt))
+    .limit(25);
+
+  const history = rows.map((r) => {
+    const details = (r.details || {}) as Record<string, unknown>;
+    return {
+      id: r.id,
+      message: String(details['message'] || ''),
+      parseMode: String(details['parseMode'] || 'HTML') as 'HTML' | 'Markdown' | 'plain',
+      buttons: Array.isArray(details['buttons'])
+        ? (details['buttons'] as Array<{ text: string; url: string }>)
+        : [],
+      targetTypes: Array.isArray(details['targetTypes'])
+        ? (details['targetTypes'] as Array<'group' | 'supergroup' | 'channel'>)
+        : ['group', 'supergroup'],
+      pinMessage: Boolean(details['pinMessage']),
+      disableNotification: Boolean(details['disableNotification']),
+      totalTargets: Number(details['totalTargets'] || 0),
+      sentCount: Number(details['sentCount'] || 0),
+      failedCount: Number(details['failedCount'] || 0),
+      createdAt: r.createdAt,
+    };
+  });
+
+  res.json({ history });
+});
+
 apiRouter.post('/broadcast/groups', async (req: AuthRequest, res) => {
   const schema = z.object({
     message: z.string().trim().min(1, 'Announcement message is required').max(4096, 'Telegram message limit is 4096 characters'),
@@ -2099,6 +2284,20 @@ apiRouter.post('/broadcast/groups', async (req: AuthRequest, res) => {
     pinMessage: z.boolean().default(false),
     disableNotification: z.boolean().default(false),
     botRecordId: z.number().int().positive().nullable().optional(),
+    targetTypes: z.array(z.enum(['group', 'supergroup', 'channel'])).min(1).default(['group', 'supergroup']),
+    buttons: z
+      .array(
+        z.object({
+          text: z.string().trim().min(1).max(64),
+          url: z
+            .string()
+            .trim()
+            .url()
+            .refine((u) => u.startsWith('https://') || u.startsWith('http://'), 'Inline button URL must use http or https'),
+        }),
+      )
+      .max(6)
+      .default([]),
     chatIds: z.array(z.number().int().positive()).max(100).optional(),
   });
   const parsed = schema.safeParse(req.body);
@@ -2109,7 +2308,7 @@ apiRouter.post('/broadcast/groups', async (req: AuthRequest, res) => {
 
   const accessibleChatIds = await getAccessibleChatIds(req.dbUser!.id);
   if (accessibleChatIds.length === 0) {
-    res.status(400).json({ error: 'No connected Telegram groups found. Register a group first.' });
+    res.status(400).json({ error: 'No connected Telegram groups or channels found. Register a chat first.' });
     return;
   }
 
@@ -2119,118 +2318,136 @@ apiRouter.post('/broadcast/groups', async (req: AuthRequest, res) => {
     .where(inArray(telegramChats.id, accessibleChatIds))
     .orderBy(desc(telegramChats.updatedAt));
 
+  const allowedTypes = new Set(parsed.data.targetTypes);
   const targetFilterSet = parsed.data.chatIds ? new Set(parsed.data.chatIds) : null;
-  const targetGroups = chatRows.filter((c) => {
+  const targetChats = chatRows.filter((c) => {
     if (c.status === 'disconnected') return false;
-    if (c.chatType !== 'group' && c.chatType !== 'supergroup') return false;
+    if (!allowedTypes.has(c.chatType as 'group' | 'supergroup' | 'channel')) return false;
     if (parsed.data.botRecordId && c.botRecordId !== parsed.data.botRecordId) return false;
     if (targetFilterSet && !targetFilterSet.has(c.id)) return false;
     return true;
   });
 
-  if (targetGroups.length === 0) {
-    res.status(400).json({ error: 'No active connected Telegram groups matched your selection.' });
+  if (targetChats.length === 0) {
+    res.status(400).json({ error: 'No active connected Telegram chats matched your selection.' });
     return;
   }
+
+  const replyMarkup =
+    parsed.data.buttons.length > 0
+      ? { inline_keyboard: parsed.data.buttons.map((b) => [{ text: b.text, url: b.url }]) }
+      : undefined;
 
   const botPool = new Map<number | null, Telegraf | null>();
   const results: Array<{
     chatId: number;
     telegramChatId: string;
     title: string;
+    chatType: string;
     status: 'sent' | 'failed' | 'skipped';
     telegramMessageId?: string;
     pinned?: boolean;
     error?: string;
   }> = [];
 
-  for (const group of targetGroups) {
-    const access = await checkChatAccess(req.dbUser!.id, group.id, 'canPublish');
+  for (const targetChat of targetChats) {
+    const access = await checkChatAccess(req.dbUser!.id, targetChat.id, 'canPublish');
     if (!access.allowed && !access.isOwner) {
       results.push({
-        chatId: group.id,
-        telegramChatId: group.telegramChatId,
-        title: group.title,
+        chatId: targetChat.id,
+        telegramChatId: targetChat.telegramChatId,
+        title: targetChat.title,
+        chatType: targetChat.chatType,
         status: 'skipped',
-        error: 'Publish permission required for this group',
+        error: 'Publish permission required for this chat',
       });
       continue;
     }
 
-    const botKey = group.botRecordId ?? null;
+    const botKey = targetChat.botRecordId ?? null;
     if (!botPool.has(botKey)) {
       botPool.set(botKey, await resolveBotByRecordId(botKey));
     }
     const bot = botPool.get(botKey) ?? null;
     if (!bot) {
       results.push({
-        chatId: group.id,
-        telegramChatId: group.telegramChatId,
-        title: group.title,
+        chatId: targetChat.id,
+        telegramChatId: targetChat.telegramChatId,
+        title: targetChat.title,
+        chatType: targetChat.chatType,
         status: 'failed',
-        error: 'No active Telegram bot token connected for this group',
+        error: 'No active Telegram bot token connected for this chat',
       });
       continue;
     }
 
     try {
-      const sendOptions: { parse_mode?: 'HTML' | 'Markdown'; disable_notification?: boolean } = {
+      const sendOptions: {
+        parse_mode?: 'HTML' | 'Markdown';
+        disable_notification?: boolean;
+        reply_markup?: { inline_keyboard: Array<Array<{ text: string; url: string }>> };
+      } = {
         disable_notification: parsed.data.disableNotification,
       };
       if (parsed.data.parseMode === 'HTML') sendOptions.parse_mode = 'HTML';
       if (parsed.data.parseMode === 'Markdown') sendOptions.parse_mode = 'Markdown';
+      if (replyMarkup) sendOptions.reply_markup = replyMarkup;
 
       const sent = await withExponentialBackoff(() =>
-        bot.telegram.sendMessage(group.telegramChatId, parsed.data.message, sendOptions),
+        bot.telegram.sendMessage(targetChat.telegramChatId, parsed.data.message, sendOptions),
       );
 
       let pinned = false;
       if (parsed.data.pinMessage) {
         try {
-          await bot.telegram.pinChatMessage(group.telegramChatId, sent.message_id, {
+          await bot.telegram.pinChatMessage(targetChat.telegramChatId, sent.message_id, {
             disable_notification: true,
           });
           pinned = true;
         } catch (pinErr) {
           logger.warn('broadcast', 'Announcement sent but pin skipped (missing permission)', {
-            chatId: group.id,
+            chatId: targetChat.id,
             error: pinErr instanceof Error ? pinErr.message : String(pinErr),
           });
         }
       }
 
       await db.insert(analyticsEvents).values({
-        chatId: group.id,
+        chatId: targetChat.id,
         eventType: 'broadcast_sent',
         dataSource: 'telegram_api',
         metricValue: 1,
         metadata: {
           telegramMessageId: String(sent.message_id),
+          chatType: targetChat.chatType,
           parseMode: parsed.data.parseMode,
+          buttonsCount: parsed.data.buttons.length,
           pinned,
         },
         expiresAt: new Date(Date.now() + 90 * 86400 * 1000),
       });
 
       results.push({
-        chatId: group.id,
-        telegramChatId: group.telegramChatId,
-        title: group.title,
+        chatId: targetChat.id,
+        telegramChatId: targetChat.telegramChatId,
+        title: targetChat.title,
+        chatType: targetChat.chatType,
         status: 'sent',
         telegramMessageId: String(sent.message_id),
         pinned,
       });
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
-      logger.warn('broadcast', 'Group broadcast delivery failed', {
-        chatId: group.id,
-        telegramChatId: group.telegramChatId,
+      logger.warn('broadcast', 'Broadcast delivery failed', {
+        chatId: targetChat.id,
+        telegramChatId: targetChat.telegramChatId,
         error: errMsg,
       });
       results.push({
-        chatId: group.id,
-        telegramChatId: group.telegramChatId,
-        title: group.title,
+        chatId: targetChat.id,
+        telegramChatId: targetChat.telegramChatId,
+        title: targetChat.title,
+        chatType: targetChat.chatType,
         status: 'failed',
         error: errMsg,
       });
@@ -2244,20 +2461,24 @@ apiRouter.post('/broadcast/groups', async (req: AuthRequest, res) => {
     userId: req.dbUser!.id,
     actorEmail: req.dbUser!.email,
     action: 'instant_group_broadcast',
-    resourceType: 'telegram_group_broadcast',
+    resourceType: 'telegram_broadcast',
     details: {
-      totalTargets: targetGroups.length,
+      message: parsed.data.message,
+      parseMode: parsed.data.parseMode,
+      buttons: parsed.data.buttons,
+      targetTypes: parsed.data.targetTypes,
+      pinMessage: parsed.data.pinMessage,
+      disableNotification: parsed.data.disableNotification,
+      totalTargets: targetChats.length,
       sentCount,
       failedCount,
-      parseMode: parsed.data.parseMode,
-      pinMessage: parsed.data.pinMessage,
     },
     ipAddress: req.ip,
   });
 
   res.json({
     ok: sentCount > 0,
-    totalTargets: targetGroups.length,
+    totalTargets: targetChats.length,
     sentCount,
     failedCount,
     results,

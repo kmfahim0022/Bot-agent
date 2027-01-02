@@ -237,13 +237,13 @@ export default function App() {
             <button
               type="button"
               onClick={() => setBroadcastOpen(true)}
-              title="Broadcast announcement across all connected Telegram groups"
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#dc2626] hover:bg-[#b91c1c] text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              title="Broadcast announcement across connected Telegram groups and channels"
+              className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg bg-[#dc2626] hover:bg-[#b91c1c] text-white text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               <Megaphone className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Broadcast</span>
               <span className="font-mono text-[11px] bg-black/25 px-1.5 py-0.5 rounded">
-                {chats.filter((c) => c.status !== 'disconnected' && (c.chatType === 'group' || c.chatType === 'supergroup')).length}
+                {chats.filter((c) => c.status !== 'disconnected').length}
               </span>
             </button>
             {bots.length > 0 && (
@@ -290,7 +290,7 @@ export default function App() {
           </div>
         )}
 
-        <main className="flex-1 p-4 lg:p-8 max-w-7xl w-full mx-auto">
+        <main className="flex-1 p-4 pb-24 lg:p-8 lg:pb-8 max-w-7xl w-full mx-auto">
           {loading && !overview ? (
             <div className="space-y-4">
               <div className="h-8 w-48 bg-[#121215] rounded animate-pulse" />
@@ -306,9 +306,12 @@ export default function App() {
                 <OverviewPanel
                   overview={overview}
                   chats={chats}
+                  selectedChat={chats.find((c) => c.id === selectedChatId) || chats[0] || null}
                   onSelectChat={setSelectedChatId}
                   onNavigate={(s) => setSection(s)}
                   onRefresh={() => void refreshChats()}
+                  onOpenBroadcast={() => setBroadcastOpen(true)}
+                  onNotify={notify}
                 />
               )}
               {section === 'connect-bot' && (
@@ -401,6 +404,61 @@ export default function App() {
         onNotify={notify}
         onBroadcastComplete={() => void refreshChats()}
       />
+
+      {/* Mobile Android Bottom Navigation Bar */}
+      <nav
+        aria-label="Mobile quick navigation"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[#27272a] bg-[#121215]/95 backdrop-blur grid grid-cols-5 h-16 px-1"
+      >
+        <button
+          type="button"
+          onClick={() => setSection('overview')}
+          className={`flex flex-col items-center justify-center gap-1 text-[11px] cursor-pointer ${
+            section === 'overview' ? 'text-white font-medium' : 'text-[#a1a1aa]'
+          }`}
+        >
+          <LayoutDashboard className={`w-4 h-4 ${section === 'overview' ? 'text-[#dc2626]' : ''}`} />
+          <span>Overview</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSection('groups')}
+          className={`flex flex-col items-center justify-center gap-1 text-[11px] cursor-pointer ${
+            section === 'groups' ? 'text-white font-medium' : 'text-[#a1a1aa]'
+          }`}
+        >
+          <Users className={`w-4 h-4 ${section === 'groups' ? 'text-[#dc2626]' : ''}`} />
+          <span>Groups</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setBroadcastOpen(true)}
+          className="flex flex-col items-center justify-center gap-1 text-[11px] text-white font-medium cursor-pointer"
+        >
+          <span className="w-8 h-6 rounded-md bg-[#dc2626] flex items-center justify-center">
+            <Megaphone className="w-3.5 h-3.5 text-white" />
+          </span>
+          <span>Broadcast</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSection('moderation')}
+          className={`flex flex-col items-center justify-center gap-1 text-[11px] cursor-pointer ${
+            section === 'moderation' ? 'text-white font-medium' : 'text-[#a1a1aa]'
+          }`}
+        >
+          <Shield className={`w-4 h-4 ${section === 'moderation' ? 'text-[#dc2626]' : ''}`} />
+          <span>Moderation</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen(true)}
+          className="flex flex-col items-center justify-center gap-1 text-[11px] text-[#a1a1aa] hover:text-white cursor-pointer"
+        >
+          <Menu className="w-4 h-4" />
+          <span>Menu</span>
+        </button>
+      </nav>
     </div>
   );
 }

@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Languages,
+  Megaphone,
   Plus,
   RefreshCw,
   Search,
@@ -12,6 +13,7 @@ import {
   Sparkles,
   Trash2,
   Users,
+  Zap,
 } from 'lucide-react';
 import { apiFetch } from '../lib/apiClient.ts';
 import type {
@@ -25,6 +27,7 @@ import type {
   TranslationSettingsItem,
   TranslationUsageStats,
   TranslationVerificationResult,
+  UserRestrictionItem,
 } from '../types/afx.ts';
 
 interface SharedProps {
@@ -58,16 +61,23 @@ function EmptyChatPrompt({ onGoToGroups }: { onGoToGroups: () => void }) {
 export function OverviewPanel({
   overview,
   chats,
+  selectedChat,
   onSelectChat,
   onNavigate,
   onRefresh,
+  onOpenBroadcast,
+  onNotify,
 }: {
   overview: OverviewData | null;
   chats: TelegramChat[];
+  selectedChat: TelegramChat | null;
   onSelectChat: (id: number) => void;
   onNavigate: (sec: 'connect-bot' | 'groups' | 'channels' | 'moderation' | 'security') => void;
   onRefresh: () => void;
+  onOpenBroadcast: () => void;
+  onNotify: (msg: string, isError?: boolean) => void;
 }) {
+  const [busyAction, setBusyAction] = useState<'sync' | 'queue' | null>(null);
   const kpis = overview?.kpis;
   const stats = [
     { label: 'Active Groups', value: kpis?.activeGroups ?? 0, sub: 'Monitored supergroups & groups' },
@@ -77,6 +87,43 @@ export function OverviewPanel({
     { label: 'Connected Bots / Queue', value: kpis?.connectedBots ?? 0, sub: `${kpis?.pendingJobs ?? 0} pending/retrying jobs` },
     { label: 'Active Automations', value: kpis?.activeAutomations ?? 0, sub: 'Scheduled & recurring jobs' },
   ];
+
+  async function runQuickSync() {
+    if (!selectedChat) return;
+    setBusyAction('sync');
+    try {
+      const res = await apiFetch(`/api/chats/${selectedChat.id}/sync`, { method: 'POST' });
+      const data = await res.json();
+      if (res.ok) {
+        onNotify(`Synced ${selectedChat.title} with Telegram`);
+        onRefresh();
+      } else {
+        onNotify(data.error || 'Sync failed', true);
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Sync failed', true);
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function runQuickQueue() {
+    setBusyAction('queue');
+    try {
+      const res = await apiFetch('/api/queue/process', { method: 'POST' });
+      const data = await res.json();
+      if (res.ok) {
+        onNotify(`Queue run finished: ${data.completed ?? 0} completed, ${data.failed ?? 0} failed`);
+        onRefresh();
+      } else {
+        onNotify(data.error || 'Queue processing failed', true);
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Queue processing failed', true);
+    } finally {
+      setBusyAction(null);
+    }
+  }
 
   return (
     <div className="space-y-6">
@@ -110,6 +157,56 @@ export function OverviewPanel({
           >
             <Plus className="w-3.5 h-3.5" />
             Register Chat
+          </button>
+        </div>
+      </div>
+
+      {/* Mobile-First Quick Controls */}
+      <div className="border border-[#27272a] bg-[#121215] rounded-xl p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-xs font-medium uppercase tracking-wider text-[#a1a1aa]">
+            Quick Controls
+          </div>
+          {selectedChat && (
+            <div className="text-xs text-[#71717a] truncate max-w-[200px] sm:max-w-xs">
+              Active: <span className="text-[#e4e4e7]">{selectedChat.title}</span>
+            </div>
+          )}
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <button
+            type="button"
+            onClick={onOpenBroadcast}
+            className="flex items-center justify-center gap-2 px-3 py-3 rounded-lg bg-[#dc2626] hover:bg-[#b91c1c] text-white text-xs font-medium transition-colors cursor-pointer"
+          >
+            <Megaphone className="w-4 h-4 shrink-0" />
+            <span>Broadcast</span>
+          </button>
+          <button
+            type="button"
+            disabled={!selectedChat || busyAction === 'sync'}
+            onClick={() => void runQuickSync()}
+            className="flex items-center justify-center gap-2 px-3 py-3 rounded-lg border border-[#27272a] bg-[#09090b] hover:bg-[#18181b] disabled:opacity-50 text-white text-xs font-medium transition-colors cursor-pointer"
+          >
+            <RefreshCw className={`w-4 h-4 shrink-0 ${busyAction === 'sync' ? 'animate-spin' : ''}`} />
+            <span>{busyAction === 'sync' ? 'Syncing...' : 'Sync Chat'}</span>
+          </button>
+          <button
+            type="button"
+            disabled={busyAction === 'queue'}
+            onClick={() => void runQuickQueue()}
+            className="flex items-center justify-center gap-2 px-3 py-3 rounded-lg border border-[#27272a] bg-[#09090b] hover:bg-[#18181b] disabled:opacity-50 text-white text-xs font-medium transition-colors cursor-pointer"
+          >
+            <Zap className="w-4 h-4 shrink-0 text-amber-400" />
+            <span>{busyAction === 'queue' ? 'Running...' : 'Process Queue'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('moderation')}
+            className="flex items-center justify-center gap-2 px-3 py-3 rounded-lg border border-[#27272a] bg-[#09090b] hover:bg-[#18181b] text-white text-xs font-medium transition-colors cursor-pointer"
+          >
+            <ShieldAlert className="w-4 h-4 shrink-0 text-[#dc2626]" />
+            <span>Moderation</span>
           </button>
         </div>
       </div>
@@ -882,11 +979,16 @@ export function ModerationPanel({
 }) {
   const [rules, setRules] = useState<ModerationRulesItem | null>(null);
   const [events, setEvents] = useState<ModerationEventItem[]>([]);
+  const [restrictions, setRestrictions] = useState<UserRestrictionItem[]>([]);
   const [blocked, setBlocked] = useState<Array<{ id: number; domain: string }>>([]);
   const [allowed, setAllowed] = useState<Array<{ id: number; domain: string }>>([]);
   const [domainInput, setDomainInput] = useState('');
   const [domainType, setDomainType] = useState<'blocked' | 'allowed'>('blocked');
   const [blockedWordInput, setBlockedWordInput] = useState('');
+  const [eventFilter, setEventFilter] = useState<'all' | 'pending_review'>('all');
+  const [selectedEventIds, setSelectedEventIds] = useState<number[]>([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [resolvingId, setResolvingId] = useState<number | null>(null);
 
   // Simulator & Manual Action
   const [simText, setSimText] = useState('');
@@ -897,7 +999,10 @@ export function ModerationPanel({
   const [durationMins, setDurationMins] = useState(60);
 
   useEffect(() => {
-    if (selectedChatId) void loadModeration();
+    if (selectedChatId) {
+      setSelectedEventIds([]);
+      void loadModeration();
+    }
   }, [selectedChatId]);
 
   async function loadModeration() {
@@ -907,9 +1012,11 @@ export function ModerationPanel({
       const data = await res.json();
       setRules(data.rules);
       setEvents(data.events || []);
+      setRestrictions(data.restrictions || []);
       setBlocked(data.blockedDomains || []);
       setAllowed(data.allowedDomains || []);
       setBlockedWordInput((data.rules?.blockedWords || []).join(', '));
+      setSelectedEventIds([]);
     }
   }
 
@@ -995,6 +1102,74 @@ export function ModerationPanel({
     });
     void loadModeration();
     onNotify(`Moderation case ${decision}`);
+  }
+
+  async function handleBulkReview(decision: 'approved' | 'dismissed') {
+    if (!selectedChatId || selectedEventIds.length === 0) return;
+    setBulkBusy(true);
+    try {
+      const res = await apiFetch(`/api/chats/${selectedChatId}/moderation/events/bulk-review`, {
+        method: 'POST',
+        body: JSON.stringify({ eventIds: selectedEventIds, decision }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        onNotify(`Marked ${data.updatedCount ?? selectedEventIds.length} case(s) as ${decision}`);
+        void loadModeration();
+      } else {
+        onNotify(data.error || 'Bulk review failed', true);
+      }
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  async function handleResolveRestriction(
+    restrictionId: number,
+    decision: 'lift' | 'approve_appeal' | 'reject_appeal',
+  ) {
+    if (!selectedChatId) return;
+    setResolvingId(restrictionId);
+    try {
+      const res = await apiFetch(
+        `/api/chats/${selectedChatId}/moderation/restrictions/${restrictionId}/resolve`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ decision }),
+        },
+      );
+      const data = await res.json();
+      if (res.ok) {
+        onNotify(
+          decision === 'reject_appeal'
+            ? 'Appeal rejected; restriction remains active'
+            : `Restriction lifted${data.telegramSynced ? ' & synced to Telegram' : ''}`,
+        );
+        void loadModeration();
+      } else {
+        onNotify(data.error || 'Failed to update restriction', true);
+      }
+    } finally {
+      setResolvingId(null);
+    }
+  }
+
+  const pendingEvents = events.filter((ev) => ev.reviewStatus === 'pending_review');
+  const visibleEvents = eventFilter === 'pending_review' ? pendingEvents : events;
+  const pendingAppealsCount = restrictions.filter((r) => r.appealStatus === 'pending').length;
+  const allVisiblePendingSelected =
+    pendingEvents.length > 0 && pendingEvents.every((ev) => selectedEventIds.includes(ev.id));
+
+  function toggleEventSelection(id: number) {
+    setSelectedEventIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
+  }
+
+  function toggleSelectAllPending() {
+    if (allVisiblePendingSelected) {
+      setSelectedEventIds([]);
+    } else {
+      setSelectedEventIds(pendingEvents.map((ev) => ev.id));
+    }
   }
 
   return (
@@ -1239,18 +1414,196 @@ export function ModerationPanel({
         </form>
       </div>
 
+      {/* Active Mutes, Bans & Member Appeals */}
+      <div className="border border-[#27272a] bg-[#121215] rounded-xl overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-[#27272a] flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-white">
+              Active Mutes, Bans &amp; Appeals ({restrictions.length})
+            </h3>
+            <p className="text-xs text-[#71717a]">
+              {pendingAppealsCount} pending appeal{pendingAppealsCount === 1 ? '' : 's'} · One-tap unmute, unban, or appeal review
+            </p>
+          </div>
+        </div>
+        {restrictions.length === 0 ? (
+          <div className="p-6 text-sm text-[#a1a1aa]">
+            No active mutes, bans, or member appeals in this chat right now.
+          </div>
+        ) : (
+          <div className="divide-y divide-[#27272a]">
+            {restrictions.map((r) => (
+              <div
+                key={r.id}
+                className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#18181b]"
+              >
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="font-mono font-medium text-white">
+                      {r.telegramUsername ? `@${r.telegramUsername}` : `User ${r.telegramUserId}`}
+                    </span>
+                    <span className="font-mono text-[#71717a]">#{r.telegramUserId}</span>
+                    <span
+                      className={`font-mono uppercase px-1.5 py-0.5 rounded border ${
+                        r.restrictionType === 'ban'
+                          ? 'border-[#dc2626]/40 bg-[#dc2626]/10 text-red-300'
+                          : 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+                      }`}
+                    >
+                      {r.restrictionType}
+                    </span>
+                    <span className="text-[#a1a1aa] font-mono">
+                      {r.isPermanent
+                        ? 'Permanent'
+                        : r.expiresAt
+                          ? `Until ${new Date(r.expiresAt).toLocaleString()}`
+                          : 'Temporary'}
+                    </span>
+                    {r.appealStatus !== 'none' && (
+                      <span
+                        className={`font-mono px-1.5 py-0.5 rounded border ${
+                          r.appealStatus === 'pending'
+                            ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                            : 'border-[#27272a] bg-[#09090b] text-[#a1a1aa]'
+                        }`}
+                      >
+                        Appeal: {r.appealStatus}
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-xs text-[#d4d4d8]">{r.reason}</div>
+                  {r.appealText && (
+                    <div className="text-xs text-amber-200 bg-[#09090b] border border-[#27272a] rounded px-2.5 py-1.5 mt-1">
+                      Appeal message: {r.appealText}
+                    </div>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {r.appealStatus === 'pending' && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={resolvingId === r.id}
+                        onClick={() => void handleResolveRestriction(r.id, 'approve_appeal')}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600/20 border border-emerald-500/40 hover:bg-emerald-600/30 text-emerald-300 text-xs font-medium cursor-pointer disabled:opacity-50"
+                      >
+                        Approve Appeal
+                      </button>
+                      <button
+                        type="button"
+                        disabled={resolvingId === r.id}
+                        onClick={() => void handleResolveRestriction(r.id, 'reject_appeal')}
+                        className="px-3 py-1.5 rounded-lg border border-[#27272a] bg-[#09090b] hover:bg-[#18181b] text-[#a1a1aa] text-xs cursor-pointer disabled:opacity-50"
+                      >
+                        Reject Appeal
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    disabled={resolvingId === r.id}
+                    onClick={() => void handleResolveRestriction(r.id, 'lift')}
+                    className="px-3 py-1.5 rounded-lg border border-[#27272a] bg-[#09090b] hover:bg-[#18181b] text-white text-xs font-medium cursor-pointer disabled:opacity-50"
+                  >
+                    {resolvingId === r.id
+                      ? 'Updating...'
+                      : r.restrictionType === 'ban'
+                        ? 'Unban'
+                        : 'Unmute'}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
       {/* Review Queue & Event History */}
       <div className="border border-[#27272a] bg-[#121215] rounded-xl overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-[#27272a] text-sm font-semibold text-white">
-          Moderation Events &amp; Human Review Queue ({events.length})
+        <div className="px-5 py-3.5 border-b border-[#27272a] flex flex-wrap items-center justify-between gap-3">
+          <div className="text-sm font-semibold text-white">
+            Moderation Events &amp; Human Review Queue ({visibleEvents.length})
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setEventFilter('all')}
+              className={`px-2.5 py-1 rounded text-xs cursor-pointer border ${
+                eventFilter === 'all'
+                  ? 'border-[#dc2626] bg-[#dc2626]/15 text-white'
+                  : 'border-[#27272a] bg-[#09090b] text-[#a1a1aa]'
+              }`}
+            >
+              All ({events.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setEventFilter('pending_review')}
+              className={`px-2.5 py-1 rounded text-xs cursor-pointer border ${
+                eventFilter === 'pending_review'
+                  ? 'border-[#dc2626] bg-[#dc2626]/15 text-white'
+                  : 'border-[#27272a] bg-[#09090b] text-[#a1a1aa]'
+              }`}
+            >
+              Pending Review ({pendingEvents.length})
+            </button>
+          </div>
         </div>
-        {events.length === 0 ? (
-          <div className="p-6 text-sm text-[#a1a1aa]">No moderation events recorded for this chat yet.</div>
+
+        {selectedEventIds.length > 0 && (
+          <div className="px-5 py-2.5 border-b border-[#27272a] bg-[#18181b] flex flex-wrap items-center justify-between gap-3">
+            <span className="text-xs text-white font-mono">
+              {selectedEventIds.length} pending case(s) selected
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => void handleBulkReview('approved')}
+                className="px-3 py-1.5 rounded bg-emerald-600/20 border border-emerald-500/40 text-emerald-300 text-xs font-medium cursor-pointer disabled:opacity-50"
+              >
+                Approve Selected
+              </button>
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => void handleBulkReview('dismissed')}
+                className="px-3 py-1.5 rounded border border-[#27272a] bg-[#09090b] text-[#d4d4d8] text-xs cursor-pointer disabled:opacity-50"
+              >
+                Dismiss Selected
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedEventIds([])}
+                className="px-2 py-1 text-xs text-[#71717a] hover:text-white cursor-pointer"
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+        )}
+
+        {visibleEvents.length === 0 ? (
+          <div className="p-6 text-sm text-[#a1a1aa]">
+            {eventFilter === 'pending_review'
+              ? 'No pending AI or human-review moderation cases.'
+              : 'No moderation events recorded for this chat yet.'}
+          </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-[#27272a] text-[#a1a1aa]">
                 <tr>
+                  <th className="py-3 px-4 w-8">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all pending review cases"
+                      disabled={pendingEvents.length === 0}
+                      checked={allVisiblePendingSelected}
+                      onChange={toggleSelectAllPending}
+                      className="accent-[#dc2626]"
+                    />
+                  </th>
                   <th className="py-3 px-4 font-medium">User</th>
                   <th className="py-3 px-4 font-medium">Action / Category</th>
                   <th className="py-3 px-4 font-medium">Reason &amp; Evidence</th>
@@ -1259,8 +1612,19 @@ export function ModerationPanel({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#27272a]">
-                {events.map((ev) => (
+                {visibleEvents.map((ev) => (
                   <tr key={ev.id} className="hover:bg-[#18181b]">
+                    <td className="py-3 px-4">
+                      {ev.reviewStatus === 'pending_review' && (
+                        <input
+                          type="checkbox"
+                          aria-label={`Select moderation event ${ev.id}`}
+                          checked={selectedEventIds.includes(ev.id)}
+                          onChange={() => toggleEventSelection(ev.id)}
+                          className="accent-[#dc2626]"
+                        />
+                      )}
+                    </td>
                     <td className="py-3 px-4 font-mono tabular-nums text-white">{ev.telegramUserId}</td>
                     <td className="py-3 px-4 font-mono text-[#d4d4d8]">
                       {ev.action} · {ev.category}
@@ -1270,7 +1634,7 @@ export function ModerationPanel({
                       {ev.evidenceExcerpt && <div className="text-[#71717a] truncate mt-0.5">{ev.evidenceExcerpt}</div>}
                     </td>
                     <td className="py-3 px-4 font-mono text-[#a1a1aa]">{ev.reviewStatus}</td>
-                    <td className="py-3 px-4 text-right space-x-2">
+                    <td className="py-3 px-4 text-right space-x-2 whitespace-nowrap">
                       {ev.reviewStatus === 'pending_review' && (
                         <>
                           <button

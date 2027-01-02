@@ -242,3 +242,19 @@ export interface SupportedLanguage {
   name: string;
   nativeName: string;
 }
+
+export interface UserRestrictionItem {
+  id: number;
+  chatId: number;
+  telegramUserId: string;
+  telegramUsername: string | null;
+  restrictionType: 'mute' | 'ban' | 'new_member_restrict' | string;
+  reason: string;
+  isPermanent: boolean;
+  appealStatus: 'none' | 'pending' | 'approved' | 'rejected' | string;
+  appealText: string | null;
+  expiresAt: string | null;
+  liftedAt: string | null;
+  active: boolean;
+  createdAt: string;
+}
